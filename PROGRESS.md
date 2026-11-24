@@ -123,7 +123,7 @@ No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, f
 - SVM is a linear SVM (LinearSVC) with sigmoid-calibrated probabilities, not an RBF kernel: RBF with probability estimates is impractical at 100k+ rows across all strategies. Report it as "linear SVM".
 - ULB test has only 74 frauds, so PR-AUC differences of about 0.01 between the top ULB models are within noise. Baselines use one seed, default hyperparameters and no cross-validation.
 - Best models were fit on train only (not refit on train+val). Sparkov validation PR-AUC (0.9225) is higher than test (0.8804); the test period has a lower fraud rate.
-- Interpretation to confirm: CLAUDE.md says card profiles are fit on train only, and also that behavioural features use only past transactions of the same card. The engineered features are running statistics over strictly earlier transactions, computed across all three splits, so a test row's history includes earlier val/test transactions of that card (as in production). If you want profiles frozen at the end of train, the build step needs a different mode.
+- Decided (2026-11-24): the engineered features use each card's strictly earlier transactions across all splits (see CLAUDE.md data rules). Profiles are not frozen at the end of train.
 - Cards unseen in train carry only fraud in val and test (137 and 163 rows), and 60 train cards are fraud-only: a simulator artefact. A model can score by "new card" without learning fraud behaviour. The gain on rows with 100+ earlier transactions (PR-AUC 0.8583 -> 0.9617) suggests the improvement is real on this data, but real-world performance on new cards is untested.
 - The comparison is one XGBoost run, default hyperparameters, one seed, no confidence intervals. The other baseline models were not re-run on the engineered features.
 - `is_night` as specified (22:00-04:59) includes hour 04, which the EDA found low-risk (0.11% fraud); `implied_speed_kmh` is built on synthetic merchant coordinates.
@@ -135,7 +135,7 @@ No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, f
 - The pages were verified structurally (Streamlit's test runner executes the real page scripts and checks their content) but I could not look at the rendered layout, spacing or Plotly charts: please review them in the browser and send layout feedback.
 - Loaders use `st.cache_data` only; there is no `st.cache_resource` yet because v1 loads no models (it only lists saved agent file sizes). Loading agents later needs `src/` importable because they are pickles of `src.agents` classes.
 - A temporary read-only viewer (outside the project, port 8501) is superseded by the app (default port 8501; it was run on 8502 while the viewer was up) and can be stopped.
-- Still unanswered from the previous step: whether card profiles should be frozen at the end of train (CLAUDE.md wording) and how the fusion step should split validation (calibration vs fusion training).
+- Decided (2026-11-24): for fusion, split validation by time (earlier half calibrates the agents, later half trains fusion and picks the threshold). The current `agent_scores_val.parquet` is calibrated on all of validation, so the fusion step must recalibrate the agents on the earlier half and re-score first.
 - `dataset/fraudTest.csv` leftover copy still present (git-ignored); delete once the file is closed.
 - To run Python 3.11 outside the venv, uv installed it in `C:\Users\admin\.local\bin`, which is not on PATH. Collaborators need their own Python 3.11 install (see README).
 
