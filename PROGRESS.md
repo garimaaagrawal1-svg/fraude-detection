@@ -1,7 +1,7 @@
 # Sentinel progress
 
 ## Current phase
-P1 Foundation (0-25%): data pipeline, EDA and baseline models done.
+P1 Foundation (0-25%): data pipeline, EDA, baseline models and engineered card-history features done.
 
 ## Steps done
 
@@ -57,6 +57,15 @@ Files changed: src/evaluation/eda.py (new), src/run_eda.py (new), notebooks/01_e
 
 Files changed: src/models/{__init__,baselines}.py, src/evaluation/{metrics,plots}.py, src/features/basic.py, src/run_baselines.py, tests/test_{metrics,baselines}.py, results/tables/p1_baselines.csv, results/figures/p1_pr_curves_*.png, models/baselines/*, PROGRESS.md.
 
+### Step 5: Feature engineering (2026-11-24)
+- `src/features/common.py`: `History` (rows sorted by card and time; index arrays for strictly-earlier lookups), window counts and sums, expanding mean/std/median, grouped prior counts and sums. "Earlier" means same card and strictly earlier timestamp, so same-second rows (88 in the data) never see each other and results do not depend on row order.
+- `src/features/behavioural.py` (7 features), `temporal.py` (6), `location.py` (4): 17 engineered features. Definitions in `docs/feature_definitions.md`.
+- `src/features/build.py`: processes train+val+test in one chronological pass (a val/test row sees the card's earlier rows from earlier splits, never later ones) and writes `data/processed/features_{train,val,test}.parquet` (42 columns: ids, label, 21 basic, 17 engineered; NaN kept where undefined).
+- `src/run_features.py` (`python -m src.run_features`): builds features, retrains XGBoost (class weights, same pipeline and validation-chosen threshold as the baseline) on basic and on basic+engineered features, writes `results/tables/p1_features.csv`, `p1_feature_importance.csv`, `p1_unseen_cards.csv` and `results/figures/p1_feature_importance_gain.png`. The re-run of the basic model reproduces the P1 baseline row exactly.
+- `tests/test_features.py` (18 tests): a literal hand-worked 3-transaction example; vectorised code vs an independent slow loop reference on a synthetic frame with ties; dropping later rows, corrupting later rows (amounts, categories, merchants, locations, labels), shuffling rows, flipping labels, and removing other cards all leave earlier rows' features unchanged; and, on 3 real cards, saved features equal a recomputation, train features equal a train-only computation, and 40 rows match the slow reference. Full suite: 66 passed, 0 skipped.
+
+Files changed: src/features/{common,behavioural,temporal,location,build}.py, src/run_features.py, src/evaluation/plots.py, tests/test_features.py, docs/feature_definitions.md, results/tables/p1_{features,feature_importance,unseen_cards}.csv, results/figures/p1_feature_importance_gain.png, PROGRESS.md.
+
 ## Metrics so far
 No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, fraud, fraud rate, time range per split):
 - Sparkov: train 1,099,023 / 6,350 fraud; val 197,652 / 1,156; test 555,719 / 2,145. The test fraud rate (0.386%) is below train (0.578%) and val (0.585%).
@@ -68,6 +77,13 @@ No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, f
   - Soft-voting + undersampling: Sparkov PR-AUC 0.7403 (F1 0.6993), ULB 0.6575 (F1 0.7467).
   - Sparkov, no imbalance handling: logreg 0.1783 and linear SVM 0.1639 PR-AUC (the basic features are not linearly separable), decision tree 0.5773, KNN (subsampled) 0.5815.
   - Random undersampling gave the lowest PR-AUC of the four strategies for both random forest (0.8109) and XGBoost (0.8178) on Sparkov.
+- Engineered features (`results/tables/p1_features.csv`, Sparkov test, XGBoost with class weights, threshold = best F1 on validation):
+  - basic (21 features): PR-AUC 0.8690, precision 0.8728, recall 0.7613, F1 0.8132, ROC-AUC 0.9965.
+  - basic + engineered (38 features): PR-AUC 0.9655, precision 0.9507, recall 0.8909, F1 0.9199, ROC-AUC 0.9992. Validation PR-AUC 0.9123 -> 0.9818. Train time 8.5 s -> 15.7 s.
+  - At the fixed 0.5 threshold F1 goes 0.4932 -> 0.9151.
+  - Same comparison on the 555,556 test rows whose card has at least 100 earlier transactions (1,982 fraud): PR-AUC 0.8583 -> 0.9617, so the gain does not come from card cold-start rows.
+  - Importance (`p1_feature_importance.csv`): engineered features hold 30.2% of average gain and 30.0% of total gain. Top engineered by average gain: is_night 11.7%, card_amt_24h 10.2%, card_txn_24h 2.2%. By total gain card_amt_24h is 20.2% and amt is 59.0%. The two gain measures rank features differently (e.g. cat_gas_transport: 13.0% average, 3.6% total), so the CSV keeps both.
+  - Unseen cards (`p1_unseen_cards.csv`): validation has 137 rows on 15 cards absent from train and test has 163 rows on 16 cards; every one of those rows is fraud (fraud rate 1.0, against 0.52% and 0.36% on seen cards).
 
 ## Open issues
 - ULB contains exact duplicate rows (count logged by `load_ulb`). The stratified split can place copies of the same row in train and test, which flatters ULB scores. They are kept to match the IEEE baseline; consider a deduplicated variant when reporting.
@@ -76,8 +92,12 @@ No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, f
 - SVM is a linear SVM (LinearSVC) with sigmoid-calibrated probabilities, not an RBF kernel: RBF with probability estimates is impractical at 100k+ rows across all strategies. Report it as "linear SVM".
 - ULB test has only 74 frauds, so PR-AUC differences of about 0.01 between the top ULB models are within noise. Baselines use one seed, default hyperparameters and no cross-validation.
 - Best models were fit on train only (not refit on train+val). Sparkov validation PR-AUC (0.9225) is higher than test (0.8804); the test period has a lower fraud rate.
+- Interpretation to confirm: CLAUDE.md says card profiles are fit on train only, and also that behavioural features use only past transactions of the same card. The engineered features are running statistics over strictly earlier transactions, computed across all three splits, so a test row's history includes earlier val/test transactions of that card (as in production). If you want profiles frozen at the end of train, the build step needs a different mode.
+- Cards unseen in train carry only fraud in val and test (137 and 163 rows), and 60 train cards are fraud-only: a simulator artefact. A model can score by "new card" without learning fraud behaviour. The gain on rows with 100+ earlier transactions (PR-AUC 0.8583 -> 0.9617) suggests the improvement is real on this data, but real-world performance on new cards is untested.
+- The comparison is one XGBoost run, default hyperparameters, one seed, no confidence intervals. The other baseline models were not re-run on the engineered features.
+- `is_night` as specified (22:00-04:59) includes hour 04, which the EDA found low-risk (0.11% fraud); `implied_speed_kmh` is built on synthetic merchant coordinates.
 - `dataset/fraudTest.csv` leftover copy still present (git-ignored); delete once the file is closed.
 - To run Python 3.11 outside the venv, uv installed it in `C:\Users\admin\.local\bin`, which is not on PATH. Collaborators need their own Python 3.11 install (see README).
 
 ## Next step
-Step 4 (P1): behavioural and temporal card features (`src/features`), guided by `docs/eda_notes.md`: per-card velocity over 1h/24h/48h, time since previous transaction, amount vs card history (overall and per category), night flag and card's night share, card-history length (flagged for ablation). Computed in one chronological pass over train+val+test so each row sees only earlier rows of its card. Tests must prove no look-ahead (features at time t unchanged when later rows are added). Also write the unseen-card table.
+Not yet specified. Candidates: re-run the other P1 baselines (logistic regression, random forest, ...) on basic+engineered features for a full comparison, then P2 (graph and fusion).

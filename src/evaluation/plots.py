@@ -6,6 +6,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.metrics import average_precision_score, precision_recall_curve
 
+from matplotlib.ticker import PercentFormatter
+
 from src.evaluation.eda import TEXT_SECONDARY, apply_style
 
 # Reference palette categorical slots 1-5 (light mode), assigned in fixed order.
@@ -35,3 +37,28 @@ def plot_pr_curves(curves: list[tuple[str, np.ndarray, np.ndarray]], title: str)
     fig.tight_layout()
     return fig
 
+
+def plot_feature_importance(table, top: int = 20):
+    """Horizontal bars of the ``top`` features by share of total gain; colour = feature group.
+
+    ``table`` needs columns ``feature``, ``group`` ('basic' or 'engineered') and ``gain_share``.
+    """
+    from matplotlib.patches import Patch
+
+    apply_style()
+    t = table.nlargest(top, "gain_share").sort_values("gain_share")
+    colors = {"basic": SERIES_COLORS[0], "engineered": SERIES_COLORS[1]}
+    fig, ax = plt.subplots(figsize=(8.5, 0.34 * len(t) + 1.6))
+    ax.barh(t["feature"], t["gain_share"], color=[colors[g] for g in t["group"]], height=0.7)
+    for y, v in enumerate(t["gain_share"]):
+        ax.text(v + t["gain_share"].max() * 0.01, y, f"{v:.1%}", va="center", fontsize=9, color=TEXT_SECONDARY)
+    ax.set_xlim(0, t["gain_share"].max() * 1.12)
+    ax.xaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+    ax.grid(axis="y", visible=False)
+    ax.set_xlabel("Share of total gain (average gain per split, normalised over all features)")
+    ax.set_title(f"XGBoost feature importance, top {len(t)} (gain)")
+    ax.legend(handles=[Patch(color=colors["basic"], label="Basic"),
+                       Patch(color=colors["engineered"], label="Engineered")],
+              loc="lower right")
+    fig.tight_layout()
+    return fig
