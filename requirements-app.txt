@@ -1,0 +1,9 @@
+# Slim deps for the Streamlit app (Hugging Face Spaces). The app never trains.
+streamlit==1.67.0
+pandas==3.1.1
+numpy==2.4.6
+pyarrow==26.0.1
+scikit-learn==1.9.1
+xgboost==3.2.0
+plotly==7.1.0
+joblib==1.6.0
