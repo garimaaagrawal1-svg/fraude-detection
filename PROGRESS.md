@@ -1,7 +1,7 @@
 # Sentinel progress
 
 ## Current phase
-P1 Foundation (0-25%): data pipeline done (Sparkov + ULB loaded, preprocessed, split, saved).
+P1 Foundation (0-25%): data pipeline and EDA done.
 
 ## Steps done
 
@@ -36,16 +36,28 @@ Replaces step 1's `run_split` (removed with its tests and `split_summary.csv`).
 
 Files changed: src/data/load.py, src/data/preprocess.py (new), src/data/split.py, src/run_data.py (new), src/run_split.py (deleted), tests/test_data_pipeline.py (new), tests/test_no_leakage.py (new), tests/test_data_split.py (deleted), results/tables/data_summary.csv (new), results/tables/split_summary.csv (deleted), models/preprocess/*.joblib (new), PROGRESS.md.
 
+### Step 3: EDA on the Sparkov train split (2026-11-24)
+- `src/evaluation/eda.py`: one table function and one plot function per figure. Shared style: 150 dpi, reference palette (genuine #2a78d6, fraud #eb6834), recessive grid, labelled axes. Each figure was viewed after rendering and fixed where labels collided.
+- `src/run_eda.py` (`python -m src.run_eda`): writes 10 tables `results/tables/eda_*.csv` and 7 figures `results/figures/eda/0[1-7]_*.png`.
+- `notebooks/01_eda.ipynb`: executed. Each section prints its numbers, shows the figure, saves the PNG and gives a 1-2 sentence observation citing only printed numbers.
+- `docs/eda_notes.md`: top 5 findings for feature engineering (bursts/velocity, amount vs card history, night hours, card-history length (with simulator caveat), category x amount) plus two low-value signals (distance, calendar trend).
+- `tests/test_eda.py`: 8 tests on hand-built frames (class counts, hourly and category rates, card groups, history position uses time order, burst span, weekly flag, 7 figures). Full suite: 37 passed.
+- Added ipykernel, nbformat and nbclient to requirements.txt (notebook execution).
+
+Files changed: src/evaluation/eda.py (new), src/run_eda.py (new), notebooks/01_eda.ipynb (new), docs/eda_notes.md (new), tests/test_eda.py (new), results/tables/eda_*.csv (10 new), results/figures/eda/*.png (7 new), requirements.txt, PROGRESS.md.
+
 ## Metrics so far
 No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, fraud, fraud rate, time range per split):
 - Sparkov: train 1,099,023 / 6,350 fraud; val 197,652 / 1,156; test 555,719 / 2,145. The test fraud rate (0.386%) is below train (0.578%) and val (0.585%).
 - ULB: train 199,364 / 344; val 42,721 / 74; test 42,722 / 74.
+- EDA (train split, `results/tables/eda_*.csv`): hours 22-03 hold 84.7% of fraud from 23.5% of transactions; 75.9% of fraud is $200-1,500; fraud rate 6.45% in a card's first 5 transactions vs 0.48% after 100; 60 of 968 cards are fraud-only.
 
 ## Open issues
 - ULB contains exact duplicate rows (count logged by `load_ulb`). The stratified split can place copies of the same row in train and test, which flatters ULB scores. They are kept to match the IEEE baseline; consider a deduplicated variant when reporting.
 - Sparkov's lower test fraud rate means a validation-chosen threshold may transfer imperfectly.
-- `dataset/fraudTest.csv` was locked by another program, so it was copied (not moved) to `data/raw/`. Once it is closed, delete the leftover `dataset/` folder (git-ignored).
+- Sparkov has fraud-only cards (60 in train; an ad-hoc check also found val/test cards unseen in train carrying only fraud, not yet saved to a table). Card-history-length features may exploit a simulator artefact: plan an ablation with and without them, and write the unseen-card check to a table in the feature step.
+- `dataset/fraudTest.csv` leftover copy still present (git-ignored); delete once the file is closed.
 - To run Python 3.11 outside the venv, uv installed it in `C:\Users\admin\.local\bin`, which is not on PATH. Collaborators need their own Python 3.11 install (see README).
 
 ## Next step
-Step 3 (P1): behavioural and temporal card features (`src/features`). Per card, using only past transactions: time since the card's previous transaction, rolling counts and amount stats over 1h/24h/7d, amount relative to the card's history, new-merchant flag. Train/val/test are computed in one chronological pass so val/test rows see earlier history but never later rows. Tests must prove no look-ahead (features at time t do not change when later rows are added).
+Step 4 (P1): behavioural and temporal card features (`src/features`), guided by `docs/eda_notes.md`: per-card velocity over 1h/24h/48h, time since previous transaction, amount vs card history (overall and per category), night flag and card's night share, card-history length (flagged for ablation). Computed in one chronological pass over train+val+test so each row sees only earlier rows of its card. Tests must prove no look-ahead (features at time t unchanged when later rows are added). Also write the unseen-card table.
