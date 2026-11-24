@@ -1,7 +1,7 @@
 # Sentinel progress
 
 ## Current phase
-P1 Foundation (0-25%): repository bootstrapped.
+P1 Foundation (0-25%): data loading and time-based split done.
 
 ## Steps done
 
@@ -17,12 +17,21 @@ P1 Foundation (0-25%): repository bootstrapped.
 
 Files changed: CLAUDE.md, README.md, PROGRESS.md, requirements.txt, requirements-app.txt, .gitignore, .gitattributes, src/config.py, src/__init__.py, src/*/__init__.py, tests/__init__.py, tests/test_smoke.py, {data,notebooks,src,app,models,results,tests,scripts,docs}/README.md, .gitkeep markers.
 
+### Step 1: Sparkov loading and time-based split (2026-11-24)
+- `src/data/load.py`: `load_sparkov()` / `clean_sparkov()`. Drops PII (first, last, street), the CSV index column and `unix_time` (offset by years from `trans_date_trans_time` in the source, e.g. 1325376018 = 2012 for a 2019 row). Parses `trans_time` and `dob`, keeps `cc_num`, `trans_num`, `zip` as strings, strips the synthetic `fraud_` merchant prefix, sorts by (trans_time, trans_num).
+- `src/data/split.py`: `time_split()` keeps fraudTest as test, and splits fraudTrain at the point where the last 15% of its time span begins (val). Refuses overlapping periods. `split_summary()` gives per-split counts.
+- `src/run_split.py` (`python -m src.run_split`): writes `data/processed/{train,val,test}.parquet` and `results/tables/split_summary.csv`.
+- `src/utils/logging.py`: `setup_logging()`.
+- `tests/test_data_split.py`: 8 tests (PII removal, sorting and types, chronological disjoint split, 15%-of-period cutoff, overlap rejection, bad fraction, summary counts, real Parquet outputs). Full suite: 23 passed.
+
+Files changed: src/data/load.py, src/data/split.py, src/run_split.py, src/utils/__init__.py, src/utils/logging.py, tests/test_data_split.py, results/tables/split_summary.csv, PROGRESS.md.
+
 ## Metrics so far
-None. No model has been trained yet.
+No model metrics yet. Data split (from `results/tables/split_summary.csv`): train 1,099,023 rows / 6,350 fraud; val 197,652 / 1,156; test 555,719 / 2,145. Validation cutoff 2020-04-01 21:11:37. The test fraud rate is lower than train and val, which matters for threshold transfer.
 
 ## Open issues
 - `dataset/fraudTest.csv` was locked by another program, so it was copied (not moved) to `data/raw/`. Once it is closed, delete the leftover `dataset/` folder (git-ignored).
 - To run Python 3.11 outside the venv, uv installed it in `C:\Users\admin\.local\bin`, which is not on PATH. Collaborators need their own Python 3.11 install (see README).
 
 ## Next step
-Step 1 (P1): data loading and time-based split for Sparkov. Load raw CSVs, drop PII (first, last, street), parse timestamps, build the train / validation (last 15% of the training period) / test split without shuffling, save to `data/processed/` as Parquet, with tests that check time ordering and no overlap between splits.
+Step 2 (P1): behavioural and temporal features (`src/features`). Per card, using only past transactions: time since the card's previous transaction, rolling counts and amount statistics over 1h/24h/7d windows, amount relative to the card's history; plus hour/weekday, age at transaction, customer-merchant distance. Tests must prove no look-ahead (a feature at time t never changes when later rows are added). Output: feature Parquet per split.
