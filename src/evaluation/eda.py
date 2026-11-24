@@ -325,6 +325,104 @@ def plot_card_activity(cards: pd.DataFrame) -> plt.Figure:
     return fig
 
 
+# ---------------------------------------------------------------------------- notes
+
+FIGURE_TITLES: dict[str, str] = {
+    "01_class_balance": "Class imbalance",
+    "02_amount_distribution": "Amount, fraud vs genuine",
+    "03_fraud_rate_by_hour": "Fraud rate by hour of day",
+    "04_fraud_rate_by_category": "Fraud rate by merchant category",
+    "05_fraud_per_week": "Fraud per week",
+    "06_distance": "Distance, customer to merchant",
+    "07_transactions_per_card": "Transactions per card",
+}
+NIGHT_HOURS = (22, 23, 0, 1, 2, 3)
+
+
+def _usd(x: float) -> str:
+    return f"${x:,.2f}"
+
+
+def _band_low(band: str) -> float:
+    return float(band.strip("[)").split(",")[0])
+
+
+def figure_notes(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """One or two plain-language sentences per figure, with every number computed from ``tables``.
+
+    Returns columns ``figure`` (file stem), ``title`` and ``observation``.
+    """
+    # 1. class balance
+    cc = tables["eda_class_counts"].set_index("is_fraud")
+    fraud, genuine = int(cc.loc[1, "count"]), int(cc.loc[0, "count"])
+    n1 = (f"Fraud is {fraud:,} of {fraud + genuine:,} transactions ({fraud / (fraud + genuine):.2%}), about "
+          f"{genuine / fraud:.0f} genuine transactions for every fraud. Predicting \"genuine\" every time would be "
+          f"{genuine / (fraud + genuine):.2%} accurate, which is why PR-AUC is the primary metric.")
+
+    # 2. amount
+    ab = tables["eda_amount_by_class"].set_index("class")
+    bands = tables["eda_amount_bands"].assign(low=lambda d: d["amount_band"].map(_band_low))
+    in_range = bands[(bands["low"] >= 200) & (bands["low"] < 1500)]
+    rate = bands.set_index("low")["fraud_rate"]
+    top = bands[bands["low"] >= 1500]
+    n2 = (f"The median fraud amount is {_usd(ab.loc['Fraud', '50%'])} against {_usd(ab.loc['Genuine', '50%'])} for genuine, "
+          f"and {in_range['share_of_fraud'].sum():.1%} of fraud falls between $200 and $1,500, where the fraud rate reaches "
+          f"{rate[500.0]:.1%} ($500-1,000) and {rate[1000.0]:.1%} ($1,000-1,500). The largest fraud is {_usd(ab.loc['Fraud', 'max'])}, "
+          f"while {int((top['transactions'] - top['fraud']).sum()):,} genuine transactions exceed $1,500; another "
+          f"{bands[bands['low'] < 50]['share_of_fraud'].sum():.1%} of fraud sits under $50.")
+
+    # 3. hour
+    h = tables["eda_fraud_rate_by_hour"].set_index("hour")
+    night = h.loc[list(NIGHT_HOURS)]
+    day = h.drop(index=list(NIGHT_HOURS))
+    early = h.loc[[0, 1, 2, 3], "fraud_rate"]
+    day_hours = day.loc[4:21, "fraud_rate"]
+    n3 = (f"The fraud rate is {h.loc[22, 'fraud_rate']:.2%} at 22:00 and {h.loc[23, 'fraud_rate']:.2%} at 23:00, and "
+          f"{early.min():.2%}-{early.max():.2%} from 00:00 to 03:00, against {day_hours.min():.2%}-{day_hours.max():.2%} in "
+          f"hours 04-21. Hours 22:00-03:59 carry {night['transactions'].sum() / h['transactions'].sum():.1%} of transactions "
+          f"but {night['fraud'].sum() / h['fraud'].sum():.1%} of fraud.")
+
+    # 4. category
+    c = tables["eda_fraud_rate_by_category"].sort_values("fraud_rate", ascending=False).reset_index(drop=True)
+    t3 = c.head(3)
+    names = ", ".join(f"{r.category} ({r.fraud_rate:.2%})" for r in t3.itertuples())
+    n4 = (f"{names} have the highest fraud rates and together hold {t3['fraud'].sum() / c['fraud'].sum():.1%} of fraud from "
+          f"{t3['transactions'].sum() / c['transactions'].sum():.1%} of transactions. The lowest, {c.iloc[-1]['category']} "
+          f"({c.iloc[-1]['fraud_rate']:.2%}), is {c.iloc[0]['fraud_rate'] / c.iloc[-1]['fraud_rate']:.1f}x below the highest.")
+
+    # 5. weekly
+    w = tables["eda_weekly_fraud"]
+    full = w[w["full_week"]]
+    n5 = (f"Across {len(full)} full weeks, fraud ranges from {int(full['fraud'].min())} to {int(full['fraud'].max())} per week "
+          f"(median {full['fraud'].median():.0f}). Its correlation with weekly transaction volume is "
+          f"{full['transactions'].corr(full['fraud']):.2f}, so fraud counts are not simply proportional to activity.")
+
+    # 6. distance
+    d = tables["eda_distance_by_class"].set_index("class")
+    gap = max(abs(d.loc["Fraud", q] - d.loc["Genuine", q]) for q in ("5%", "95%"))
+    n6 = (f"Median distance is {d.loc['Fraud', '50%']:.2f} km for fraud and {d.loc['Genuine', '50%']:.2f} km for genuine, and "
+          f"the 5th and 95th percentiles differ by at most {gap:.2f} km. On its own, distance does not separate the classes.")
+
+    # 7. cards
+    ca = tables["eda_card_activity"].set_index("group")
+    hist = tables["eda_fraud_rate_by_card_history"]
+    bursts = tables["eda_fraud_bursts"].set_index("stat")
+    only = ca.loc["cards with only fraud"]
+    if int(only["count"]):
+        only_text = (f"{int(only['count'])} cards ({only['min']:.0f}-{only['max']:.0f} transactions each) "
+                     "contain only fraud")
+    else:
+        only_text = "no card contains only fraud"
+    n7 = (f"The {int(ca.loc['all cards', 'count'])} cards have a median of {ca.loc['all cards', '50%']:.0f} transactions, and "
+          f"{only_text}. A transaction "
+          f"among a card's first 5 is fraud {hist.iloc[0]['fraud_rate']:.2%} of the time, against {hist.iloc[-1]['fraud_rate']:.2%} "
+          f"after its first 100; a fraud card has a median of {bursts.loc['50%', 'fraud']:.0f} fraud transactions spanning "
+          f"{bursts.loc['50%', 'span_hours']:.1f} hours (90th percentile {bursts.loc['90%', 'span_hours']:.1f} hours).")
+
+    notes = [n1, n2, n3, n4, n5, n6, n7]
+    return pd.DataFrame({"figure": list(FIGURE_TITLES), "title": list(FIGURE_TITLES.values()), "observation": notes})
+
+
 # ---------------------------------------------------------------------------- driver
 
 def build_all(df: pd.DataFrame) -> tuple[dict[str, pd.DataFrame], dict[str, plt.Figure]]:
@@ -345,6 +443,7 @@ def build_all(df: pd.DataFrame) -> tuple[dict[str, pd.DataFrame], dict[str, plt.
         "eda_fraud_bursts": fraud_burst_table(df)[["fraud", "span_hours"]].describe(
             percentiles=[0.25, 0.5, 0.75, 0.9]).rename_axis("stat").reset_index(),
     }
+    tables["eda_figure_notes"] = figure_notes(tables)
     figures = {
         "01_class_balance": plot_class_counts(tables["eda_class_counts"]),
         "02_amount_distribution": plot_amount_distribution(df),

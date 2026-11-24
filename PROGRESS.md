@@ -1,7 +1,7 @@
 # Sentinel progress
 
 ## Current phase
-P1 Foundation (0-25%): data pipeline, EDA, baseline models, engineered features and the first two agents (behaviour, temporal) done.
+P1 Foundation (0-25%): data pipeline, EDA, baseline models, engineered features the first two agents (behaviour, temporal) and Streamlit app v1 done.
 
 ## Steps done
 
@@ -77,10 +77,22 @@ Files changed: src/features/{common,behavioural,temporal,location,build}.py, src
 
 Files changed: src/agents/{base,xgb_agent,behaviour_agent,temporal_agent}.py, src/run_agents.py, tests/test_agents.py, models/agents/*.joblib, results/tables/p1_agents.csv, p1_agent_importance.csv, p1_agent_iforest.csv, p1_agent_correlation.csv, PROGRESS.md.
 
+### Step 7: Streamlit app v1 (2026-11-24)
+- `app/app.py` (Overview): 3-line description, headline PR-AUC (best baseline vs current best model on Sparkov, both chosen by validation PR-AUC, test PR-AUC reported), architecture diagram (`st.graphviz_chart`; solid blue = built, dashed grey = planned), dataset summary from `data_summary.csv`. Navigation uses `st.navigation` so the first page is titled "Overview"; the `pages/` files are referenced explicitly.
+- `app/pages/1_Data.py`: the 7 EDA figures with their notes. `2_Baselines.py`: filters (dataset, threshold rule, model, strategy), sortable table with PR-AUC bars, Plotly PR-AUC chart (fixed colour per strategy), PR curves, and the engineered-features comparison (metrics, table, chart, importance figure, unseen-card caveat). `3_Agents.py`: explanation of each agent, `p1_agents.csv` table with filters, importance charts, Isolation Forest and correlation lines, saved agent file sizes.
+- `app/sentinel_ui.py`: paths (only `results/` and `models/`), `st.cache_data` loaders, palette, headline logic, footer "Sentinel · M.Tech AI · GHRU Amravati" on every page.
+- `.streamlit/config.toml` (project root): light theme using the project palette, `server.headless = true` (no browser auto-open or first-run email prompt), usage stats off.
+- `src/evaluation/eda.py`: new `figure_notes()` writes `results/tables/eda_figure_notes.csv`, so the notes shown in the app are computed from the EDA tables (not typed) and live under `results/`. The per-figure notes in `notebooks/01_eda.ipynb` are separate static text with the same numbers.
+- `streamlit run app/app.py` ran cleanly (health check OK, no warnings in the server log). Bugs found and fixed while testing: the dataset summary crashed because the `start`/`end` columns mix dates and seconds (read as text); two f-string syntax errors on Python 3.11; a headline sentence that wrongly said models were "scored once" on test; the cards note printed "nan" when no card is fraud-only.
+- `tests/test_app.py` (19 tests): the app mentions no dataset path, parquet or `torch_geometric`; theme config; headline logic (validation-based, ignores ULB and subset rows, never below baseline); a missing table stops the page with a hint; every page renders with no errors or warnings and has the footer; Overview, Data, Baselines (filters, threshold switch, feature comparison numbers) and Agents pages show values equal to the CSVs; navigation. `tests/test_eda.py` gained note tests. Full suite: 102 passed. A deliberate change to the headline selection made a test fail, as intended.
+
+Files changed: app/{app,sentinel_ui}.py, app/pages/{1_Data,2_Baselines,3_Agents}.py, app/README.md, .streamlit/config.toml, src/evaluation/eda.py, tests/{test_app,test_eda}.py, results/tables/eda_figure_notes.csv, README.md, PROGRESS.md.
+
 ## Metrics so far
 No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, fraud, fraud rate, time range per split):
 - Sparkov: train 1,099,023 / 6,350 fraud; val 197,652 / 1,156; test 555,719 / 2,145. The test fraud rate (0.386%) is below train (0.578%) and val (0.585%).
 - ULB: train 199,364 / 344; val 42,721 / 74; test 42,722 / 74.
+- App headline (computed by the app from the tables): best baseline 0.8804 PR-AUC (random forest + class weights) vs current best 0.9655 (XGBoost + class weights, basic + engineered features), shown as +0.0850.
 - EDA (train split, `results/tables/eda_*.csv`): hours 22-03 hold 84.7% of fraud from 23.5% of transactions; 75.9% of fraud is $200-1,500; fraud rate 6.45% in a card's first 5 transactions vs 0.48% after 100; 60 of 968 cards are fraud-only.
 - Baselines (`results/tables/p1_baselines.csv`, test set, threshold = best F1 on validation, model chosen by validation PR-AUC):
   - Sparkov best: random_forest / class_weight, PR-AUC 0.8804, precision 0.9118, recall 0.7860, F1 0.8443, ROC-AUC 0.9881 (validation PR-AUC 0.9225). Next: xgboost/smote 0.8770, random_forest/none 0.8720, xgboost/class_weight 0.8690.
@@ -120,6 +132,10 @@ No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, f
 - The behaviour agent uses `card_txn_count`, `is_new_category` and `is_new_merchant`, so it can pick up the new-card artefact (cards unseen in train are all fraud). Mature-card metrics are reported alongside.
 - Agent files are pickles of classes in `src.agents`, so the Streamlit app needs `src/` importable (or the agents re-exported in a pickle-free format) to load them.
 - Agents use default XGBoost hyperparameters and one seed; no tuning or confidence intervals.
+- The pages were verified structurally (Streamlit's test runner executes the real page scripts and checks their content) but I could not look at the rendered layout, spacing or Plotly charts: please review them in the browser and send layout feedback.
+- Loaders use `st.cache_data` only; there is no `st.cache_resource` yet because v1 loads no models (it only lists saved agent file sizes). Loading agents later needs `src/` importable because they are pickles of `src.agents` classes.
+- A temporary read-only viewer (outside the project, port 8501) is superseded by the app (default port 8501; it was run on 8502 while the viewer was up) and can be stopped.
+- Still unanswered from the previous step: whether card profiles should be frozen at the end of train (CLAUDE.md wording) and how the fusion step should split validation (calibration vs fusion training).
 - `dataset/fraudTest.csv` leftover copy still present (git-ignored); delete once the file is closed.
 - To run Python 3.11 outside the venv, uv installed it in `C:\Users\admin\.local\bin`, which is not on PATH. Collaborators need their own Python 3.11 install (see README).
 

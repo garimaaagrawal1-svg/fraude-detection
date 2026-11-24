@@ -1,0 +1,14 @@
+# Streamlit reads this file from the folder `streamlit run` is started in (the project root).
+[theme]
+base = "light"
+primaryColor = "#2a78d6"
+backgroundColor = "#fcfcfb"
+secondaryBackgroundColor = "#f1f0ec"
+textColor = "#0b0b0b"
+font = "sans serif"
+
+[server]
+headless = true            # no browser auto-open and no first-run email prompt; also right for Docker
+
+[browser]
+gatherUsageStats = false

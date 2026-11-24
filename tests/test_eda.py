@@ -5,6 +5,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
 
@@ -75,8 +76,55 @@ def test_weekly_full_week_flag(frame):
     assert t["full_week"].tolist() == [False, False]
 
 
-def test_build_all_produces_seven_figures(frame):
-    tables, figures = eda.build_all(frame)
+@pytest.fixture(scope="module")
+def big_frame():
+    """60 cards x 150 transactions over ~130 days, every hour and category present, fraud skewed to night."""
+    rng = np.random.default_rng(42)
+    n = 9000
+    times = pd.Timestamp("2019-01-01") + pd.to_timedelta(np.sort(rng.integers(0, 130 * 86_400, n)), unit="s")
+    night = np.isin(times.hour, [22, 23, 0, 1, 2, 3])
+    fraud = (rng.random(n) < np.where(night, 0.06, 0.004)).astype("int8")
+    amt = np.where(fraud == 1, rng.uniform(200, 1300, n), np.exp(rng.normal(3.8, 0.9, n))).round(2)
+    amt[:3] = [600.0, 1200.0, 2000.0]  # make sure the $500-1,000, $1,000-1,500 and >$1,500 bands exist
+    df = pd.DataFrame({
+        "trans_time": times,
+        "cc_num": rng.choice([f"c{i}" for i in range(60)], n),
+        "is_fraud": fraud,
+        "amt": amt,
+        "hour": times.hour,
+        "category": rng.choice(["home", "travel", "shopping_net", "gas_transport"], n),
+        "distance_km": rng.uniform(1, 140, n),
+    })
+    return df
+
+
+def test_build_all_produces_seven_figures_and_notes(big_frame):
+    tables, figures = eda.build_all(big_frame)
     assert len(figures) == 7
     assert "eda_fraud_rate_by_card_history" in tables
+    notes = tables["eda_figure_notes"]
+    assert list(notes["figure"]) == list(figures)
+    assert notes["observation"].str.len().gt(40).all()
+    assert not notes["observation"].str.contains("nan", case=False).any()
+    plt.close("all")
+
+
+def test_figure_notes_numbers_come_from_the_data(big_frame):
+    tables, figures = eda.build_all(big_frame)
+    obs = dict(zip(tables["eda_figure_notes"]["figure"], tables["eda_figure_notes"]["observation"]))
+    fraud, total = int(big_frame["is_fraud"].sum()), len(big_frame)
+    assert f"{fraud:,} of {total:,} transactions ({fraud / total:.2%})" in obs["01_class_balance"]
+
+    night = big_frame["hour"].isin([22, 23, 0, 1, 2, 3])
+    assert f"{night.mean():.1%} of transactions" in obs["03_fraud_rate_by_hour"]
+    assert f"{big_frame.loc[night, 'is_fraud'].sum() / fraud:.1%} of fraud" in obs["03_fraud_rate_by_hour"]
+
+    fraud_median = big_frame.loc[big_frame["is_fraud"] == 1, "amt"].median()
+    assert f"${fraud_median:,.2f}" in obs["02_amount_distribution"]
+
+    by_cat = big_frame.groupby("category")["is_fraud"].mean().sort_values(ascending=False)
+    assert obs["04_fraud_rate_by_category"].startswith(f"{by_cat.index[0]} ({by_cat.iloc[0]:.2%})")
+
+    per_card = big_frame.groupby("cc_num").size()
+    assert f"The {len(per_card)} cards have a median of {per_card.median():.0f} transactions" in obs["07_transactions_per_card"]
     plt.close("all")

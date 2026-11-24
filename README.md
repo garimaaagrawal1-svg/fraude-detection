@@ -35,6 +35,15 @@ Put the raw CSVs in `data/raw/` (never committed):
 - Sparkov (primary): `fraudTrain.csv`, `fraudTest.csv`
 - ULB (reference, IEEE baseline only): `creditcard.csv`
 
+## App
+
+```bash
+streamlit run app/app.py     # run from the project root so .streamlit/config.toml is picked up
+```
+
+Pages: Overview, Data, Baselines, Agents. The app only reads `results/` and `models/`; regenerate the files it needs with
+`python -m src.run_data`, `src.run_eda`, `src.run_baselines`, `src.run_features` and `src.run_agents`.
+
 ## Tests
 
 ```bash
