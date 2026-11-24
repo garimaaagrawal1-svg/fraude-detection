@@ -1,7 +1,7 @@
 # Sentinel progress
 
 ## Current phase
-P1 Foundation (0-25%): data pipeline, EDA, baseline models and engineered card-history features done.
+P1 Foundation (0-25%): data pipeline, EDA, baseline models, engineered features and the first two agents (behaviour, temporal) done.
 
 ## Steps done
 
@@ -66,6 +66,17 @@ Files changed: src/models/{__init__,baselines}.py, src/evaluation/{metrics,plots
 
 Files changed: src/features/{common,behavioural,temporal,location,build}.py, src/run_features.py, src/evaluation/plots.py, tests/test_features.py, docs/feature_definitions.md, results/tables/p1_{features,feature_importance,unseen_cards}.csv, results/figures/p1_feature_importance_gain.png, PROGRESS.md.
 
+### Step 6: Behaviour and temporal agents (2026-11-24)
+- `src/agents/base.py`: `Agent` interface (`fit(train, val)`, `score(df)` -> float array in [0, 1], `save(path)`, `load(path)`, `name`); load raises TypeError for the wrong agent class.
+- `src/agents/xgb_agent.py`: shared `XGBRiskAgent`: class-weighted XGBoost (same settings as the P1 baseline) trained on train only, then an isotonic regression fit on validation. `raw_score` (float64), `calibrate`, `score`.
+- `src/agents/behaviour_agent.py`: 7 behavioural + 4 location features + `distance_km` (12 inputs; no raw amount, no category, no timing) plus an Isolation Forest anomaly score as a 13th input. The Isolation Forest (100 trees) is fit on the 1,092,673 genuine train rows, with NaN replaced by genuine-train medians.
+- `src/agents/temporal_agent.py`: the 6 temporal features only. TODO left for an optional sequence model over the card's last 10 transactions (not built).
+- `src/run_agents.py` (`python -m src.run_agents`): fits both agents, saves them to `models/agents/{behaviour,temporal}.joblib` (Git LFS, 424 KB and 148 KB), reloads them from disk and scores with the reloaded copies, writes `data/processed/agent_scores_{val,test}.parquet` (trans_num, behaviour_risk, temporal_risk, is_fraud) and the tables below.
+- `tests/test_agents.py` (16 tests): interface and score range, learning sanity, save/load round trip and wrong-type load, each agent ignores the other's features, Isolation Forest medians come from genuine rows only, validation labels change only the calibration (raw scores identical), isotonic properties (monotone, preserves validation mean), and checks of the real score files (ids and labels match the feature files, range, saved agents reproduce the saved scores). Full suite: 82 passed.
+- Bug found and fixed while testing: XGBoost returns float32 probabilities, which broke the isotonic step's monotonicity; `raw_score` now returns float64.
+
+Files changed: src/agents/{base,xgb_agent,behaviour_agent,temporal_agent}.py, src/run_agents.py, tests/test_agents.py, models/agents/*.joblib, results/tables/p1_agents.csv, p1_agent_importance.csv, p1_agent_iforest.csv, p1_agent_correlation.csv, PROGRESS.md.
+
 ## Metrics so far
 No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, fraud, fraud rate, time range per split):
 - Sparkov: train 1,099,023 / 6,350 fraud; val 197,652 / 1,156; test 555,719 / 2,145. The test fraud rate (0.386%) is below train (0.578%) and val (0.585%).
@@ -84,6 +95,14 @@ No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, f
   - Same comparison on the 555,556 test rows whose card has at least 100 earlier transactions (1,982 fraud): PR-AUC 0.8583 -> 0.9617, so the gain does not come from card cold-start rows.
   - Importance (`p1_feature_importance.csv`): engineered features hold 30.2% of average gain and 30.0% of total gain. Top engineered by average gain: is_night 11.7%, card_amt_24h 10.2%, card_txn_24h 2.2%. By total gain card_amt_24h is 20.2% and amt is 59.0%. The two gain measures rank features differently (e.g. cat_gas_transport: 13.0% average, 3.6% total), so the CSV keeps both.
   - Unseen cards (`p1_unseen_cards.csv`): validation has 137 rows on 15 cards absent from train and test has 163 rows on 16 cards; every one of those rows is fraud (fraud rate 1.0, against 0.52% and 0.36% on seen cards).
+- Agents alone (`results/tables/p1_agents.csv`, Sparkov test, calibrated scores, threshold = best F1 on validation, which is 0.3333 for both):
+  - behaviour: PR-AUC 0.3798, precision 0.5568, recall 0.3608, F1 0.4379, ROC-AUC 0.9151 (13 inputs).
+  - temporal: PR-AUC 0.5572, precision 0.6201, recall 0.5655, F1 0.5916, ROC-AUC 0.9603 (6 inputs).
+  - Each agent alone is far below the full XGBoost on basic + engineered features (PR-AUC 0.9655) because it sees only part of the features.
+  - On test rows whose card has 100+ earlier transactions: behaviour PR-AUC 0.3125, temporal 0.5338.
+  - Calibration: Brier score 0.00650 -> 0.00286 (behaviour) and 0.03446 -> 0.00232 (temporal); PR-AUC before calibration 0.3922 and 0.5729.
+  - Isolation Forest score alone (`p1_agent_iforest.csv`): ROC-AUC 0.841, PR-AUC 0.1021 (fraud rate 0.0039). In the behaviour model it is the top input: 36.2% of average gain, 29.6% of total gain (`p1_agent_importance.csv`). Temporal: is_night 45.3% of average gain, card_amt_24h 32.6% (63.8% of total gain).
+  - The two agents' test scores are weakly rank-correlated (Spearman 0.047, Pearson 0.407; `p1_agent_correlation.csv`).
 
 ## Open issues
 - ULB contains exact duplicate rows (count logged by `load_ulb`). The stratified split can place copies of the same row in train and test, which flatters ULB scores. They are kept to match the IEEE baseline; consider a deduplicated variant when reporting.
@@ -96,8 +115,13 @@ No model metrics yet. Data summary in `results/tables/data_summary.csv` (rows, f
 - Cards unseen in train carry only fraud in val and test (137 and 163 rows), and 60 train cards are fraud-only: a simulator artefact. A model can score by "new card" without learning fraud behaviour. The gain on rows with 100+ earlier transactions (PR-AUC 0.8583 -> 0.9617) suggests the improvement is real on this data, but real-world performance on new cards is untested.
 - The comparison is one XGBoost run, default hyperparameters, one seed, no confidence intervals. The other baseline models were not re-run on the engineered features.
 - `is_night` as specified (22:00-04:59) includes hour 04, which the EDA found low-risk (0.11% fraud); `implied_speed_kmh` is built on synthetic merchant coordinates.
+- Validation scores in `agent_scores_val.parquet` are calibrated by an isotonic regression fit on those same rows (their mean equals the validation fraud rate by construction), so validation metrics from them are optimistic. A fusion layer trained on them needs a separate split or cross-fitted calibration.
+- Isotonic calibration costs some PR-AUC (ties and plateaus: 0.3922 -> 0.3798 and 0.5729 -> 0.5572), and the plateau value 0.3333 is the best-F1 threshold for both agents; the calibration is coarse because validation has only 1,156 frauds. On test the mean risk (0.0035 behaviour, 0.0048 temporal) differs from the test fraud rate (0.0039) because the fraud rate drifts between periods.
+- The behaviour agent uses `card_txn_count`, `is_new_category` and `is_new_merchant`, so it can pick up the new-card artefact (cards unseen in train are all fraud). Mature-card metrics are reported alongside.
+- Agent files are pickles of classes in `src.agents`, so the Streamlit app needs `src/` importable (or the agents re-exported in a pickle-free format) to load them.
+- Agents use default XGBoost hyperparameters and one seed; no tuning or confidence intervals.
 - `dataset/fraudTest.csv` leftover copy still present (git-ignored); delete once the file is closed.
 - To run Python 3.11 outside the venv, uv installed it in `C:\Users\admin\.local\bin`, which is not on PATH. Collaborators need their own Python 3.11 install (see README).
 
 ## Next step
-Not yet specified. Candidates: re-run the other P1 baselines (logistic regression, random forest, ...) on basic+engineered features for a full comparison, then P2 (graph and fusion).
+Not yet specified. Candidates: a graph agent and fusion of the agent scores (P2), keeping the validation-calibration caveat above in mind.

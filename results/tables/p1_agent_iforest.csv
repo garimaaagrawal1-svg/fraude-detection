@@ -1,0 +1,2 @@
+score,roc_auc,pr_auc,fraud_rate
+"isolation_forest_anomaly_score (test, alone)",0.8409780831444421,0.10213864719677544,0.0038598644278853163
