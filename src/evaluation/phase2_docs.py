@@ -1,0 +1,398 @@
+"""Build the Phase 2 review pack (docs/phase2_review.md and docs/phase2_slides.md).
+
+Same structure as Phase 1. Every number in the output is read from ``results/tables/*.csv`` (or computed from them) by this
+code; none is typed. Settings quoted from the code (hidden size, minimum evidence, targets) are imported from it.
+Run through ``python -m src.run_docs_phase2``, which also runs the independent checker in ``phase2_check``.
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from src.evaluation.phase1_docs import GUIDE, INSTITUTION, STUDENT, TITLE, f4, md_table, n0, pct
+
+REVIEW_DATE = "2026-12-19"
+ALL_ROWS = "all test rows"
+RULE = "val_best_f1"
+COMPARISON_LABELS = {"ieee_baseline": "IEEE-style baseline", "xgboost_engineered": "XGBoost + engineered features",
+                     "graph_agent": "Graph agent", "sentinel_fusion": "Sentinel fusion"}
+
+FIGURES = [
+    ("results/figures/p2_graph_agent_pr_curves.png", "Precision-recall curves of the four graph-agent variants, Sparkov test"),
+    ("results/figures/p2_fusion_weights.png", "Fusion weights on the agents' risks and on their logits"),
+    ("results/figures/p2_ablation.png", "Ablation: PR-AUC of every subset of agents"),
+    ("results/figures/p2_comparison_pr_curves.png", "Precision-recall curves of the four compared models, Sparkov test"),
+    ("results/figures/p2_comparison_confusion.png", "Confusion matrices of the four compared models at their thresholds"),
+]
+
+
+def _rows(df: pd.DataFrame, **cond) -> pd.DataFrame:
+    mask = pd.Series(True, index=df.index)
+    for k, v in cond.items():
+        mask &= df[k] == v
+    return df[mask]
+
+
+def facts(t: dict[str, pd.DataFrame]) -> dict:
+    """Every quantity the text quotes, read from the tables."""
+    stats = t["p2_graph_stats"]
+
+    def stat(graph: str, kind: str, name: str) -> float:
+        return float(stats[(stats["graph"] == graph) & (stats["kind"] == kind) & (stats["name"] == name)]["value"].iloc[0])
+
+    diag = t["p2_fusion_diagnostics"]
+    return dict(
+        comp=_rows(t["p2_comparison"], eval_rows=ALL_ROWS).set_index("model"),
+        diff=t["p2_comparison_differences"].set_index("comparison"),
+        abl=_rows(t["p2_ablation"], eval_rows=ALL_ROWS).set_index("combination"),
+        fus=_rows(t["p2_fusion"], eval_rows=ALL_ROWS, threshold_rule=RULE).set_index("method"),
+        ga=_rows(t["p2_graph_agent"], eval_rows=ALL_ROWS, threshold_rule=RULE).set_index("variant"),
+        gnn=_rows(t["p2_gnn"], threshold_rule=RULE).set_index("eval_split"),
+        gnn_split=_rows(t["p2_graph_agent_diagnostics"], check="gnn_by_split").set_index("split")["pr_auc"],
+        bands=t["p2_fusion_bands"], lat=_rows(t["p2_inference_latency"], history_rows_limit="all").iloc[0],
+        cut=_rows(t["p2_inference_latency"], history_rows_limit="10").iloc[0],
+        agents1=_rows(t["p1_agents"], eval_rows=ALL_ROWS, threshold_rule=RULE).set_index("agent"),
+        stat=stat, sel=t["p2_fusion_selection"],
+        iso=_rows(diag, agent="graph", calibration="isotonic, earlier half").iloc[0],
+        sig=_rows(diag, agent="graph", calibration="sigmoid, earlier half").iloc[0],
+        weights=_rows(t["p2_fusion_weights"], variant="fusion_lr_logit").set_index("feature")["weight"],
+        imp=_rows(t["p2_graph_agent_importance"], variant="d").set_index("group"))
+
+
+def band_row(bands: pd.DataFrame, split: str, band: str) -> pd.Series:
+    """One row of the bands table."""
+    return _rows(bands, split=split, band=band).iloc[0]
+
+
+# ---------------------------------------------------------------------------- review
+
+def build_review(t: dict[str, pd.DataFrame]) -> str:
+    """The Phase 2 review document as markdown."""
+    from src.features.graph_features import MIN_LABELLED
+    from src.fusion.risk_bands import DEFAULT_TARGETS
+    from src.graph.gnn import HIDDEN
+    f = facts(t)
+    comp, diff, abl, fus, ga, gnn, bands = f["comp"], f["diff"], f["abl"], f["fus"], f["ga"], f["gnn"], f["bands"]
+    st, imp, lat, cut = f["stat"], f["imp"], f["lat"], f["cut"]
+    base, xgb, graph, sent = comp.loc["ieee_baseline"], comp.loc["xgboost_engineered"], comp.loc["graph_agent"], comp.loc["sentinel_fusion"]
+    d_xgb, d_gr, d_base = (diff.loc["sentinel_fusion minus xgboost_engineered"], diff.loc["sentinel_fusion minus graph_agent"],
+                           diff.loc["sentinel_fusion minus ieee_baseline"])
+    tab, gfe, gem = ga.loc["a"], ga.loc["c"], ga.loc["d"]
+    crit_t, low_t = band_row(bands, "test", "Critical"), band_row(bands, "test", "Low")
+    crit_v = band_row(bands, "validation (later half)", "Critical")
+    a1 = f["agents1"]
+    L: list[str] = []
+    add = L.append
+    add("# Phase 2 Review: Graph and Fusion (25 to 50%)\n")
+    add(f"**Project:** {TITLE}  \n**Student:** {STUDENT}  \n**Guide:** {GUIDE}  \n**Institution:** {INSTITUTION}  \n"
+        f"**Date:** {REVIEW_DATE}  \n**Phase:** 2 of 4, Graph and fusion (25 to 50% of the project)\n")
+    add("Generated by `python -m src.run_docs_phase2` from the files in `results/tables/`. Every result below is read from those files; "
+        "settings quoted from the code are imported from it. `docs/phase2_number_check.md` lists the check of each number. "
+        "No model was changed for this review pack.\n")
+
+    add("## 1. Objectives covered in this phase\n")
+    add("- Build a transaction graph (cards, merchants, locations, categories) from training data only, with time-respecting edges.\n"
+        "- Train a heterogeneous GNN on it and turn it into window-by-window node embeddings that never look ahead.\n"
+        "- Build the hybrid graph agent: tabular features, handcrafted graph features and GNN embeddings in one calibrated risk.\n"
+        "- Fuse the behaviour, temporal and graph risks with a stacked meta-learner trained on the later half of validation, and map the "
+        "result to risk bands.\n"
+        "- Run an ablation over every subset of agents and compare four models with bootstrap confidence intervals.\n"
+        "- Build the inference pipeline and the three new app pages (live scoring, fraud network, model comparison).\n")
+    add("Not covered in this phase: drift adaptation and federated learning (Phase 3), explainability and the final evaluation (Phase 4).\n")
+
+    add("## 2. Method\n")
+    add("### 2.1 Graph design\n")
+    add("Node types are **card**, **merchant**, **location** (a one-degree latitude and longitude cell) and **category**. "
+        "Edge types are `card-pays->merchant` (one edge per transaction, with log amount, hour and time), `card-lives_in->location`, "
+        "`merchant-located_at->location` and `merchant-in->category`, each with a reverse edge. The reasons: the card-merchant edges are "
+        "the transactions themselves, so the GNN can score each one as an edge; location and category link cards and merchants that "
+        "share no transaction, which is how fraud rings and risky merchant groups can show up; no node or edge carries a label.\n")
+    add("Two graphs are built. The **train graph** has only training-period transactions and entities. The **full graph** adds the validation "
+        "and test edges and the cards first seen later; training entities keep their ids and their training-period features, so the train "
+        "graph is a prefix of the full graph. Merchants have no fixed place in Sparkov (each transaction has its own merchant coordinates), so "
+        "`located_at` is one edge per merchant to its most common training cell.\n")
+    add("### 2.2 GNN setup\n")
+    add(f"A two-layer GraphSAGE, made heterogeneous with `to_hetero` (mean over edge types), with {HIDDEN}-dimensional node states and a "
+        "small MLP head on the card embedding, the merchant embedding and the edge features; it returns one logit per transaction. "
+        "Time is respected by weekly snapshots: a transaction is scored from embeddings built only from edges strictly before its window "
+        "starts, so its own edge is never in the graph it is scored from. Training uses weighted binary cross-entropy (the weight is "
+        "negatives over positives in training) and early stopping on validation PR-AUC. The run used for the results below was trained "
+        "on CPU; the Colab notebook is ready for a GPU run but has not been executed.\n")
+    add("### 2.3 Hybrid graph agent\n")
+    add(f"The graph agent is a class-weighted XGBoost on {int(gem['n_inputs'])} inputs: the tabular features of Phase 1, three graph features "
+        f"(`card_degree`, `merchant_degree`, `merchant_fraud_share`), and the GNN embeddings of the card and the merchant "
+        f"({2 * HIDDEN} values) with two flags for cards or merchants unseen in training. The embeddings come from the latest weekly window "
+        "before the transaction. `merchant_fraud_share` reads only training labels, and for a training row only labels strictly before it. "
+        f"It is left empty when the merchant has fewer than {MIN_LABELLED} earlier labelled transactions. Two comparison variants use "
+        "identical XGBoost settings (tabular features only, and tabular plus graph features), and the GNN is also scored alone.\n")
+    add("### 2.4 Fusion\n")
+    add("The validation period is split by time at its midpoint. The earlier half recalibrates the three agents (isotonic regression); the "
+        "later half fits a logistic-regression meta-learner and chooses its threshold; the test period is only scored. Three forms were "
+        "compared (on the recalibrated risks, on their logits, and with pairwise products) and the form was chosen by cross-validated "
+        "PR-AUC on the later half of validation only. Risk bands (Low, Medium, High, Critical) use cumulative-precision targets of "
+        f"{pct(DEFAULT_TARGETS['critical'], 0)}, {pct(DEFAULT_TARGETS['high'], 0)} and {pct(DEFAULT_TARGETS['medium'], 0)} on the later half; "
+        "these targets are my choices, not results.\n")
+    add("### 2.5 Ablation and comparison\n")
+    add("The fusion is refitted for all three agents, each pair and each agent alone, with the same rule. Four models are compared on test with one "
+        "threshold rule (best F1 on the later half of validation): the best IEEE-style baseline, XGBoost on the engineered features, the graph "
+        "agent and the Sentinel fusion. Confidence intervals are 95% bootstrap intervals of PR-AUC from 1000 resamples of the test set, drawn "
+        "by card (the primary interval, because fraud arrives in bursts per card) and by transaction; all models share the resamples, so differences get "
+        "paired intervals.\n")
+    add("### 2.6 Inference and app\n")
+    add("`SentinelPipeline` scores one transaction from the saved models and the card's earlier transactions, reusing the offline feature code, "
+        "and imports neither torch nor torch_geometric. The app has three new pages: Live scoring, Fraud network and Model comparison; "
+        "the Overview now shows the fusion results.\n")
+
+    add("## 3. Results\n")
+    add("### 3.1 Graph\n")
+    add("Source: `p2_graph_stats.csv`\n")
+    nodes = ["card", "merchant", "location", "category"]
+    gt = pd.DataFrame({"Node type": nodes, "Train graph": [st("train", "nodes", n) for n in nodes], "Full graph": [st("full", "nodes", n) for n in nodes]})
+    add(md_table(gt, [("Node type", lambda r: r["Node type"]), ("Train graph", lambda r: n0(r["Train graph"])), ("Full graph", lambda r: n0(r["Full graph"]))]))
+    add("")
+    add("Source: `p2_graph_stats.csv`\n")
+    et = ["card__pays__merchant", "card__lives_in__location", "merchant__located_at__location", "merchant__in__category"]
+    gt = pd.DataFrame({"Edge type": et, "Train graph": [st("train", "edges", n) for n in et], "Full graph": [st("full", "edges", n) for n in et]})
+    add(md_table(gt, [("Edge type", lambda r: r["Edge type"]), ("Train graph", lambda r: n0(r["Train graph"])), ("Full graph", lambda r: n0(r["Full graph"]))]))
+    add("")
+    add(f"Each reverse edge type has the same count. The full graph's card-merchant edges equal the transactions of all three splits "
+        f"({n0(st('full', 'pays_edges_by_split', 'train'))} train, {n0(st('full', 'pays_edges_by_split', 'val'))} validation, "
+        f"{n0(st('full', 'pays_edges_by_split', 'test'))} test).\n")
+
+    add("### 3.2 GNN alone\n")
+    add("Source: `p2_gnn.csv`\n")
+    g = gnn.loc[["validation", "test"]].reset_index()
+    add(md_table(g, [("Split", lambda r: r["eval_split"]), ("Threshold", lambda r: f4(r["threshold"])), ("Precision", lambda r: f4(r["precision"])),
+                     ("Recall", lambda r: f4(r["recall"])), ("F1", lambda r: f4(r["f1"])), ("ROC-AUC", lambda r: f4(r["roc_auc"])),
+                     ("PR-AUC", lambda r: f4(r["pr_auc"])), ("Best epoch", lambda r: int(r["best_epoch"])), ("Epochs run", lambda r: int(r["epochs_run"]))]))
+    add("")
+    add("Source: `p2_graph_agent_diagnostics.csv`\n")
+    gd = _rows(t["p2_graph_agent_diagnostics"], check="gnn_by_split")
+    add(md_table(gd, [("Split", lambda r: r["split"]), ("Rows", lambda r: n0(r["n_rows"])), ("GNN PR-AUC", lambda r: f4(r["pr_auc"]))]))
+    add("")
+
+    add("### 3.3 Graph agent\n")
+    add("Source: `p2_graph_agent.csv`\n")
+    ga_rows = ga.loc[["a", "c", "d", "b"]].reset_index()
+    names = {"a": "Tabular features only", "c": "Tabular + graph features", "d": "Graph agent: tabular + graph features + GNN embeddings", "b": "GNN alone"}
+    add(md_table(ga_rows, [("Variant", lambda r: names[r["variant"]]), ("Inputs", lambda r: "-" if pd.isna(r["n_inputs"]) else int(r["n_inputs"])),
+                           ("Precision", lambda r: f4(r["precision"])), ("Recall", lambda r: f4(r["recall"])), ("F1", lambda r: f4(r["f1"])),
+                           ("ROC-AUC", lambda r: f4(r["roc_auc"])), ("PR-AUC (raw)", lambda r: f4(r["pr_auc"])),
+                           ("PR-AUC (calibrated)", lambda r: "-" if pd.isna(r["pr_auc_calibrated"]) else f4(r["pr_auc_calibrated"]))]))
+    add("")
+    add("Test set, all rows, threshold chosen on validation. Share of the graph agent's gain by input group:\n")
+    add("Source: `p2_graph_agent_importance.csv`\n")
+    add(md_table(imp.reset_index(), [("Input group", lambda r: r["group"]), ("Columns", lambda r: int(r["n_columns"])),
+                                     ("Average gain share", lambda r: pct(r["gain_share"], 1)), ("Total gain share", lambda r: pct(r["total_gain_share"], 1))]))
+    add("")
+
+    add("### 3.4 Fusion\n")
+    add("Source: `p2_fusion_split.csv`\n")
+    add(md_table(t["p2_fusion_split"], [("Half", lambda r: r["half"]), ("Used for", lambda r: r["used_for"]), ("Rows", lambda r: n0(r["rows"])),
+                                        ("Fraud", lambda r: n0(r["fraud"])), ("From", lambda r: r["start"]), ("To", lambda r: r["end"])]))
+    add("")
+    add("Source: `p2_fusion_selection.csv`\n")
+    add(md_table(f["sel"], [("Form", lambda r: r["variant"]), ("Inputs", lambda r: int(r["n_inputs"])), ("Cross-validated PR-AUC (later half)", lambda r: f4(r["cv_pr_auc"])),
+                            ("Selected", lambda r: "yes" if r["selected"] else "no")]))
+    add("")
+    add("Source: `p2_fusion.csv`\n")
+    order = ["agent_graph", "agent_behaviour", "agent_temporal", "average", "max", "fusion_lr", "fusion_lr_logit", "fusion_lr_interactions"]
+    add(md_table(fus.loc[order].reset_index(), [("Method", lambda r: r["method"]), ("Role", lambda r: r["role"]), ("Precision", lambda r: f4(r["precision"])),
+                                                ("Recall", lambda r: f4(r["recall"])), ("F1", lambda r: f4(r["f1"])), ("ROC-AUC", lambda r: f4(r["roc_auc"])),
+                                                ("PR-AUC", lambda r: f4(r["pr_auc"]))]))
+    add("")
+    add("Test set, all rows, thresholds from the later half of validation. Fusion weights of the selected form (weights on the logits):\n")
+    add("Source: `p2_fusion_weights.csv`\n")
+    w = _rows(t["p2_fusion_weights"], variant="fusion_lr_logit")
+    add(md_table(w, [("Feature", lambda r: r["feature"]), ("Weight", lambda r: f4(r["weight"]))]))
+    add("")
+    add("Risk bands (cumulative-precision targets on the later half of validation):\n")
+    add("Source: `p2_fusion_bands.csv`\n")
+    add(md_table(bands, [("Split", lambda r: r["split"]), ("Band", lambda r: r["band"]), ("From score", lambda r: f4(r["threshold_from"])), ("Rows", lambda r: n0(r["rows"])),
+                         ("Fraud", lambda r: n0(r["fraud"])), ("Fraud rate", lambda r: pct(r["fraud_rate"])), ("Share of all fraud", lambda r: pct(r["share_of_fraud"]))]))
+    add("")
+
+    add("### 3.5 Ablation\n")
+    add("Source: `p2_ablation.csv`\n")
+    ar = abl.reset_index().sort_values("pr_auc", ascending=False)
+    add(md_table(ar, [("Agents", lambda r: r["label"]), ("PR-AUC", lambda r: f4(r["pr_auc"])), ("95% interval (by card)", lambda r: f"{f4(r['pr_auc_ci_low'])} to {f4(r['pr_auc_ci_high'])}"),
+                      ("Recall at 80% precision", lambda r: f4(r["recall_at_80_precision"])), ("F1", lambda r: f4(r["f1"])),
+                      ("Difference to all three", lambda r: f4(r["diff_vs_all_three"])),
+                      ("Interval of difference", lambda r: f"{f4(r['diff_ci_low'])} to {f4(r['diff_ci_high'])}")]))
+    add("")
+
+    add("### 3.6 Main comparison with confidence intervals\n")
+    add("Source: `p2_comparison.csv`\n")
+    cr = comp.loc[list(COMPARISON_LABELS)].reset_index()
+    add(md_table(cr, [("Model", lambda r: r["label"]), ("PR-AUC", lambda r: f4(r["pr_auc"])), ("95% interval (by card)", lambda r: f"{f4(r['pr_auc_ci_low'])} to {f4(r['pr_auc_ci_high'])}"),
+                      ("95% interval (by transaction)", lambda r: f"{f4(r['pr_auc_ci_low_rows'])} to {f4(r['pr_auc_ci_high_rows'])}"),
+                      ("Precision", lambda r: f4(r["precision"])), ("Recall", lambda r: f4(r["recall"])), ("F1", lambda r: f4(r["f1"])),
+                      ("ROC-AUC", lambda r: f4(r["roc_auc"])), ("Recall at 80% precision", lambda r: f4(r["recall_at_80_precision"]))]))
+    add("")
+    add("Paired differences (same resamples for both models):\n")
+    add("Source: `p2_comparison_differences.csv`\n")
+    add(md_table(t["p2_comparison_differences"], [("Comparison", lambda r: r["comparison"]), ("Difference", lambda r: f4(r["difference"])),
+                                                  ("95% interval (by card)", lambda r: f"{f4(r['ci_low'])} to {f4(r['ci_high'])}"),
+                                                  ("Excludes zero", lambda r: "yes" if r["interval_excludes_zero"] else "no")]))
+    add("")
+
+    add("### 3.7 Inference\n")
+    add("Source: `p2_inference_latency.csv`\n")
+    lt = t["p2_inference_latency"]
+    add(md_table(lt, [("History rows kept", lambda r: r["history_rows_limit"]), ("Mean history rows", lambda r: n0(r["mean_history_rows"])),
+                      ("Mean ms", lambda r: f"{r['mean_ms']:.1f}"), ("p95 ms", lambda r: f"{r['p95_ms']:.1f}"),
+                      ("Mean abs difference in probability", lambda r: f4(r["mean_abs_prob_diff"])), ("Bands changed", lambda r: int(r["bands_changed"]))]))
+    add("")
+    add(f"Scored one transaction at a time over {int(lat['n_transactions'])} demo transactions. With the full history the online probability equals the offline fused "
+        "probability up to rounding; `p2_inference_parity.csv` compares every model input, every agent risk and the fused probability.\n")
+
+    add("## 4. Figures\n")
+    add("| Path | Description |\n|---|---|")
+    for path, desc in FIGURES:
+        add(f"| `{path}` | {desc} |")
+    add("")
+    for path, desc in FIGURES:
+        add(f"![{desc}](../{path})\n")
+
+    add("## 5. What improved since Phase 1\n")
+    add("Source: `p2_comparison.csv`, `p1_agents.csv`\n")
+    imp_rows = [("IEEE-style baseline (Phase 1)", base["pr_auc"]), ("XGBoost + engineered features (Phase 1)", xgb["pr_auc"]),
+                ("Behaviour agent alone (Phase 1)", a1.loc["behaviour", "pr_auc"]), ("Temporal agent alone (Phase 1)", a1.loc["temporal", "pr_auc"]),
+                ("Graph agent (Phase 2)", graph["pr_auc"]), ("Sentinel fusion (Phase 2)", sent["pr_auc"])]
+    add(md_table(pd.DataFrame(imp_rows, columns=["m", "v"]), [("Model", lambda r: r["m"]), ("Test PR-AUC", lambda r: f4(r["v"]))]))
+    add("")
+    add(f"- **Against the Phase 1 baseline.** The Sentinel fusion raises test PR-AUC from {f4(base['pr_auc'])} to {f4(sent['pr_auc'])}, "
+        f"a gain of {f4(d_base['difference'])} (95% interval {f4(d_base['ci_low'])} to {f4(d_base['ci_high'])}, which excludes zero).")
+    add(f"- **Against the Phase 1 agents.** The graph agent reaches {f4(graph['pr_auc'])} on its own, against {f4(a1.loc['behaviour', 'pr_auc'])} "
+        f"(behaviour) and {f4(a1.loc['temporal', 'pr_auc'])} (temporal); the fusion of the three reaches {f4(sent['pr_auc'])}.")
+    add(f"- **Against the best single agent and simple combinations.** With the same recalibration, the fusion's PR-AUC {f4(fus.loc['fusion_lr_logit', 'pr_auc'])} "
+        f"is above the best single agent ({f4(fus.loc['best_single_agent', 'pr_auc'])}), the mean of the three risks ({f4(fus.loc['average', 'pr_auc'])}) "
+        f"and their maximum ({f4(fus.loc['max', 'pr_auc'])}).")
+    add(f"- **Risk bands.** In the test period the Critical band holds {n0(crit_t['rows'])} rows with a fraud rate of "
+        f"{pct(crit_t['fraud_rate'])} and {pct(crit_t['share_of_fraud'])} of all test fraud; the Low band holds {pct(low_t['share_of_fraud'])} of it.")
+    add(f"- **Inference.** A transaction is scored in {lat['mean_ms']:.1f} ms on average on CPU, with no torch at run time.")
+    add("")
+    add("What did **not** improve:\n")
+    add(f"- The fusion is below plain XGBoost on the engineered features: PR-AUC {f4(sent['pr_auc'])} against {f4(xgb['pr_auc'])}, a difference of "
+        f"{f4(d_xgb['difference'])} (95% interval {f4(d_xgb['ci_low'])} to {f4(d_xgb['ci_high'])}, which excludes zero).")
+    add(f"- The fusion is not distinguishable from its own graph agent: difference {f4(d_gr['difference'])} (95% interval {f4(d_gr['ci_low'])} to {f4(d_gr['ci_high'])}, which includes zero).")
+    add(f"- The GNN embeddings hurt the agent. The same XGBoost on the tabular features alone reaches {f4(tab['pr_auc'])} (and {f4(gfe['pr_auc'])} with the graph features added), "
+        f"against {f4(gem['pr_auc'])} with the embeddings as well.")
+    add("")
+
+    add("## 6. Observations\n")
+    add("Only what the tables above show.\n")
+    add(f"- **The graph agent carries the fusion.** Without it the fusion falls to {f4(abl.loc['without_graph', 'pr_auc'])}; the graph agent alone reaches {f4(abl.loc['graph_alone', 'pr_auc'])}. "
+        f"The fitted weights on the logits are {f4(f['weights']['logit(graph)'])} for the graph agent, {f4(f['weights']['logit(behaviour)'])} for behaviour and {f4(f['weights']['logit(temporal)'])} for temporal.")
+    add(f"- **The behaviour agent adds nothing to the fusion.** Without it the fusion reaches {f4(abl.loc['without_behaviour', 'pr_auc'])}, against {f4(abl.loc['all_three', 'pr_auc'])} with all three; "
+        f"the difference to all three is {f4(abl.loc['without_behaviour', 'diff_vs_all_three'])} (interval {f4(abl.loc['without_behaviour', 'diff_ci_low'])} to {f4(abl.loc['without_behaviour', 'diff_ci_high'])}).")
+    add(f"- **The GNN alone is weak and overfits.** Its PR-AUC is {f4(f['gnn_split']['train (in-sample)'])} on the training period, {f4(f['gnn_split']['validation'])} on validation and {f4(f['gnn_split']['test'])} on test. "
+        f"Its best epoch was {int(gnn.loc['test', 'best_epoch'])} of {int(gnn.loc['test', 'epochs_run'])} run.")
+    add(f"- **The embeddings take much of the agent's attention without helping.** They hold {pct(imp.loc['embedding', 'gain_share'], 1)} of the average gain but "
+        f"{pct(imp.loc['embedding', 'total_gain_share'], 1)} of the total gain; the tabular features hold {pct(imp.loc['tabular', 'total_gain_share'], 1)} of the total gain.")
+    add(f"- **Calibration style matters for fusion.** Isotonic calibration leaves the graph agent with {n0(f['iso']['distinct_test_scores'])} distinct test scores; sigmoid calibration "
+        f"leaves {n0(f['sig']['distinct_test_scores'])} and a test PR-AUC of {f4(f['sig']['test_pr_auc'])}, against {f4(f['iso']['test_pr_auc'])} with isotonic.")
+    add(f"- **The test fraud rate is lower, so a validation threshold transfers imperfectly.** The Critical band's fraud rate is {pct(crit_v['fraud_rate'])} "
+        f"on the later half of validation and {pct(crit_t['fraud_rate'])} on test.")
+    add(f"- **Truncating card history changes scores a lot.** Keeping only the latest {cut['history_rows_limit']} earlier transactions changes the probability by "
+        f"{f4(cut['mean_abs_prob_diff'])} on average and moves {int(cut['bands_changed'])} of {int(cut['n_transactions'])} bands, while scoring is hardly faster "
+        f"({cut['mean_ms']:.1f} ms against {lat['mean_ms']:.1f} ms).")
+    add("")
+
+    add("## 7. Problems faced and how they were solved\n")
+    add("- **Colab and library versions.** The newest torch could not run the pinned torch-geometric (it fails to import), so torch is pinned to the newest release the library documents, in `requirements.txt`. The Colab notebook installs the same pins and asks for a session restart if Colab's preinstalled versions differ. It has not been run on Colab: it clones the GitHub repository, so the code has to be pushed first. The GNN was trained on CPU instead, and the GAT variant, which is too slow on CPU, was not run.")
+    add("- **No neighbour-sampling library.** `LinkNeighborLoader` needs `pyg-lib` or `torch-sparse`, which are not available here. The GNN uses full-graph weekly snapshots instead, which also makes the no-look-ahead rule easy to test: scrambling every edge at or after a window leaves its embeddings bit-identical.")
+    add("- **Look-ahead in the exported embeddings.** The embeddings exported at the end of training include the future and the transaction's own edge. The agent therefore uses per-window embeddings built from edges strictly before each window.")
+    add("- **Label leakage in a graph feature.** A merchant fraud share over all training rows would contain a row's own label. It is computed from strictly earlier training labels, and validation and test rows get the training-period share.")
+    add("- **A bug found by inspecting outputs.** In a small GNN run the id maps listed all cards while the embedding file held only the sampled ones; the export now takes the ids explicitly and raises if rows and ids differ.")
+    add("- **Torch leaking into the app path.** Importing the graph agent loaded torch. The lookup was moved to a torch-free module, and a test runs the pipeline in a fresh process and checks that no torch module is loaded.")
+    add("- **Fusion rule written after seeing a test table.** The first run used the form on the raw risks as primary and scored below the best single agent. A validation-only selection rule was then added before choosing a model. It picked the logit form, which is also the better one on test; the order of events is disclosed here and all three forms are in the table.")
+    add("- **Isotonic ties.** Isotonic recalibration collapses scores into very few distinct values, which costs the fusion some PR-AUC (see Section 6). Sigmoid recalibration is left as an option for the owner.")
+    add("- **Stored absolute path.** The saved graph agent stored the absolute path of the embedding folder, which would break on another machine; it now stores a path relative to the project root.")
+    add("- **Presentation.** Confusion-matrix labels with one decimal showed 100.0% and 0.0% where the values differ; two decimals are used.")
+    add("")
+    add("Open items carried into Phase 3: the GNN embeddings hurt the agent (a cross-fitted GNN and the static-node-features run are untried), one seed only, the Colab run, "
+        "the merchant table of the inference pipeline is a snapshot, and nothing from the graph step onward is committed yet.\n")
+
+    add("## 8. Plan for Phase 3 (50 to 75%): adaptive and privacy\n")
+    add("- **Drift monitoring.** Detect shifts in the fraud rate and in the agents' score distributions (the test fraud rate already differs from validation) with a drift monitor in `src/drift`, and log alerts.")
+    add("- **Adaptive fusion.** Let the fusion weights and the risk-band thresholds adapt when drift is detected, and compare against the static fusion on later time slices.")
+    add("- **Federated learning.** Simulate several banks that each hold a share of the cards, train agents with federated averaging without sharing rows, and compare with the centralised agents; add a privacy mechanism if time allows.")
+    add("- **Fix what Phase 2 left open.** Try sigmoid recalibration, a cross-fitted GNN or static node features so that the embeddings help instead of hurt, run on Colab, repeat key runs with several seeds, and keep the confidence intervals.")
+    add("- **App.** Add the drift and federated results to the Streamlit app, and keep the tests passing.\n")
+
+    add("## Appendix: how to regenerate the results\n")
+    add("```\npython -m src.run_graph        # graphs\npython -m src.run_gnn          # GNN and embeddings\npython -m src.run_graph_agent  # graph agent\n"
+        "python -m src.run_fusion       # fusion and risk bands\npython -m src.run_ablation     # ablation, comparison, intervals\n"
+        "python -m src.run_inference    # inference latency and parity\npython -m src.run_docs_phase2  # this document and its number check\n```")
+    return "\n".join(L) + "\n"
+
+
+# ---------------------------------------------------------------------------- slides
+
+def build_slides(t: dict[str, pd.DataFrame]) -> str:
+    """The Phase 2 slide outline as markdown."""
+    from src.graph.gnn import HIDDEN
+    f = facts(t)
+    comp, diff, abl, fus, ga, gnn, bands = f["comp"], f["diff"], f["abl"], f["fus"], f["ga"], f["gnn"], f["bands"]
+    st, lat = f["stat"], f["lat"]
+    base, xgb, graph, sent = comp.loc["ieee_baseline"], comp.loc["xgboost_engineered"], comp.loc["graph_agent"], comp.loc["sentinel_fusion"]
+    d_xgb, d_base = diff.loc["sentinel_fusion minus xgboost_engineered"], diff.loc["sentinel_fusion minus ieee_baseline"]
+    crit = band_row(bands, "test", "Critical")
+    chosen = f["sel"][f["sel"]["selected"]].iloc[0]
+    L: list[str] = []
+    add = L.append
+    add("# Phase 2 review: slide outline\n")
+    add(f"{STUDENT} · {INSTITUTION} · {REVIEW_DATE}\n")
+    add("## Slide 1: Sentinel: Phase 2 review (Graph and fusion, 25 to 50%)\n")
+    add(f"- Project: {TITLE}\n- Student: {STUDENT}; guide: {GUIDE}\n- {INSTITUTION}; review date {REVIEW_DATE}\n"
+        "- Scope of this review: transaction graph, GNN, graph agent, fusion, ablation, comparison, inference and app pages\n")
+    add("## Slide 2: Recap and objectives\n")
+    add(f"- Phase 1 ended with the best baseline at PR-AUC {f4(base['pr_auc'])} and XGBoost on engineered features at {f4(xgb['pr_auc'])}\n"
+        "- Phase 2 goal: add a graph view of the transactions and fuse three agents into one risk with bands\n"
+        "- Every split rule from Phase 1 still holds: no look-ahead, and validation split by time for the fusion\n")
+    add("## Slide 3: Graph design\n")
+    add(f"- Four node types (card, merchant, location, category); card-merchant edges are the transactions ({n0(st('train', 'edges', 'card__pays__merchant'))} in the train graph, "
+        f"{n0(st('full', 'edges', 'card__pays__merchant'))} in the full graph)\n"
+        f"- {n0(st('train', 'nodes', 'card'))} cards and {n0(st('train', 'nodes', 'merchant'))} merchants in the train graph; the full graph adds cards first seen later ({n0(st('full', 'nodes', 'card'))} cards in total)\n"
+        "- Why: location and category link cards that share no merchant; no node or edge carries a label\n"
+        "- The train graph is a prefix of the full graph: the same id is the same entity\n")
+    add("## Slide 4: GNN setup\n")
+    add(f"- Heterogeneous GraphSAGE, two layers, {HIDDEN}-dimensional, MLP edge head, weighted cross-entropy, early stopping on validation PR-AUC\n"
+        "- Weekly snapshots: a transaction sees only edges strictly before its window; tests scramble later edges and nothing changes\n"
+        f"- Alone it reaches test PR-AUC {f4(gnn.loc['test', 'pr_auc'])} (validation {f4(gnn.loc['validation', 'pr_auc'])}): useful as an input, weak as a detector\n")
+    add("## Slide 5: Hybrid graph agent\n")
+    add(f"- XGBoost on {int(ga.loc['d', 'n_inputs'])} inputs: tabular features, three graph features and the GNN embeddings of the card and merchant\n"
+        f"- Test PR-AUC {f4(ga.loc['d', 'pr_auc'])} for the full agent; {f4(ga.loc['a', 'pr_auc'])} for the same model on tabular features only\n"
+        "- Finding: the embeddings hurt on this data; the graph features alone are neutral\n")
+    add("## Slide 6: Fusion\n")
+    add("- The earlier half of validation recalibrates the agents; the later half trains the logistic-regression meta-learner and the threshold\n"
+        f"- Selected form: logits of the three risks (cross-validated PR-AUC {f4(chosen['cv_pr_auc'])} on the later half)\n"
+        f"- Test PR-AUC {f4(fus.loc['fusion_lr_logit', 'pr_auc'])}, above the mean ({f4(fus.loc['average', 'pr_auc'])}) and the maximum ({f4(fus.loc['max', 'pr_auc'])}) of the agents\n"
+        f"- Critical band on test: {n0(crit['rows'])} rows, fraud rate {pct(crit['fraud_rate'])}, {pct(crit['share_of_fraud'])} of all fraud\n")
+    add("## Slide 7: Ablation\n")
+    add(f"- All three agents {f4(abl.loc['all_three', 'pr_auc'])}; without the graph agent {f4(abl.loc['without_graph', 'pr_auc'])}; graph agent alone {f4(abl.loc['graph_alone', 'pr_auc'])}\n"
+        f"- Without the behaviour agent {f4(abl.loc['without_behaviour', 'pr_auc'])}: it adds nothing here\n"
+        f"- Behaviour alone {f4(abl.loc['behaviour_alone', 'pr_auc'])}, temporal alone {f4(abl.loc['temporal_alone', 'pr_auc'])}\n")
+    add("## Slide 8: Comparison with confidence intervals\n")
+    for m, label in COMPARISON_LABELS.items():
+        r = comp.loc[m]
+        add(f"- {label}: PR-AUC {f4(r['pr_auc'])} (95% interval by card {f4(r['pr_auc_ci_low'])} to {f4(r['pr_auc_ci_high'])})")
+    add(f"- Fusion minus baseline: {f4(d_base['difference'])} (interval {f4(d_base['ci_low'])} to {f4(d_base['ci_high'])}); fusion minus XGBoost on engineered features: "
+        f"{f4(d_xgb['difference'])} (interval {f4(d_xgb['ci_low'])} to {f4(d_xgb['ci_high'])})\n")
+    add("## Slide 9: What improved since Phase 1\n")
+    add(f"- Test PR-AUC {f4(base['pr_auc'])} to {f4(sent['pr_auc'])} against the IEEE-style baseline\n"
+        f"- Single agents: behaviour {f4(f['agents1'].loc['behaviour', 'pr_auc'])} and temporal {f4(f['agents1'].loc['temporal', 'pr_auc'])} (Phase 1) to graph {f4(graph['pr_auc'])}\n"
+        f"- Scoring in {lat['mean_ms']:.1f} ms per transaction; three new app pages\n"
+        "- Not improved: the fusion does not beat plain XGBoost on the engineered features\n")
+    add("## Slide 10: Problems faced and risks\n")
+    add("- Newest torch cannot run the pinned torch-geometric: versions pinned; the Colab run is still to do (GNN trained on CPU)\n"
+        "- No neighbour sampler available: weekly snapshots instead, which are also easy to test for leaks\n"
+        "- Look-ahead hazards found and removed: final embeddings, and a merchant share that contained its own label\n"
+        "- Fusion rule written after seeing a test table: disclosed, all forms reported\n"
+        "- Risk: embeddings hurt; one seed; nothing committed yet\n")
+    add("## Slide 11: Plan for Phase 3 (50 to 75%): adaptive and privacy\n")
+    add("- Drift monitor on the fraud rate and on score distributions\n- Adaptive fusion weights and band thresholds\n"
+        "- Federated training across simulated banks, compared with the centralised agents\n"
+        "- Fix the embeddings (cross-fitted GNN or static features), several seeds, Colab run\n")
+    return "\n".join(L) + "\n"

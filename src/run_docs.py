@@ -8,6 +8,7 @@ status 1 if any number in the documents is not found in results/tables/*.csv.
 from __future__ import annotations
 
 import logging
+import re
 import sys
 
 import pandas as pd
@@ -24,9 +25,16 @@ SLIDES_MD = config.DOCS_DIR / "phase1_slides.md"
 CHECK_MD = config.DOCS_DIR / "phase1_number_check.md"
 
 
+LATER_PHASES = re.compile(r"^p[2-9]_")  # tables of Phase 2 onward belong to their own review pack
+
+
 def load_tables() -> dict[str, pd.DataFrame]:
-    """Every CSV in results/tables as a DataFrame keyed by file stem."""
-    return {p.stem: pd.read_csv(p) for p in sorted(config.TABLES_DIR.glob("*.csv"))}
+    """Every Phase 1 CSV in results/tables as a DataFrame keyed by file stem.
+
+    Later-phase tables (``p2_*``, ``p3_*``, ...) are left out so that the Phase 1 number check only
+    matches numbers against Phase 1 results.
+    """
+    return {p.stem: pd.read_csv(p) for p in sorted(config.TABLES_DIR.glob("*.csv")) if not LATER_PHASES.match(p.stem)}
 
 
 def main() -> int:
