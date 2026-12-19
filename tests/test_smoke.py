@@ -23,3 +23,11 @@ def test_set_seed_is_reproducible():
     config.set_seed()
     second = (random.random(), np.random.rand(3).tolist())
     assert first == second
+
+
+def test_set_seed_is_reproducible_for_torch():
+    torch = pytest.importorskip("torch")
+    config.set_seed()
+    first = torch.rand(3).tolist()
+    config.set_seed()
+    assert torch.rand(3).tolist() == first

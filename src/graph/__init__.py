@@ -1,1 +1,1 @@
-"""Sentinel graph package."""
+"""Transaction graph construction (PyTorch Geometric HeteroData)."""
