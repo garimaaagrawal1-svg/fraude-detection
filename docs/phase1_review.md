@@ -1,7 +1,7 @@
 # Phase 1 Review: Foundation (0 to 25%)
 
 **Project:** Sentinel: An Adaptive Multi-Agent Explainable Framework for Credit Card Fraud Detection  
-**Student:** Prasad M  
+**Student:** Garima S  
 **Guide:** [guide name: to be filled in]  
 **Institution:** GHRU Amravati, M.Tech (Artificial Intelligence)  
 **Date:** 2026-11-24  

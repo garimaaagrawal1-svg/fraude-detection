@@ -1,11 +1,11 @@
 # Phase 1 review: slide outline
 
-Prasad M · GHRU Amravati, M.Tech (Artificial Intelligence) · 2026-11-24
+Garima S · GHRU Amravati, M.Tech (Artificial Intelligence) · 2026-11-24
 
 ## Slide 1: Sentinel: Phase 1 review (Foundation, 0 to 25%)
 
 - Project: Sentinel: An Adaptive Multi-Agent Explainable Framework for Credit Card Fraud Detection
-- Student: Prasad M; guide: [guide name: to be filled in]
+- Student: Garima S; guide: [guide name: to be filled in]
 - GHRU Amravati, M.Tech (Artificial Intelligence); review date 2026-11-24
 - Scope of this review: data, baselines, features, first two agents, first app
 

@@ -16,7 +16,7 @@ from src.features.build import ENGINEERED_FEATURES
 from src.models.baselines import MODELS, STRATEGIES, SUBSAMPLE_ROWS
 
 TITLE = "Sentinel: An Adaptive Multi-Agent Explainable Framework for Credit Card Fraud Detection"
-STUDENT = "Prasad M"
+STUDENT = "Garima S"
 GUIDE = "[guide name: to be filled in]"
 INSTITUTION = "GHRU Amravati, M.Tech (Artificial Intelligence)"
 REVIEW_DATE = "2026-11-24"
