@@ -1,0 +1,16 @@
+variant,feature,weight
+fusion_lr,graph,10.015659220685118
+fusion_lr,behaviour,2.633332503813269
+fusion_lr,temporal,3.3992136040531875
+fusion_lr,intercept,-7.504725229079177
+fusion_lr_logit,logit(graph),0.9854410071830563
+fusion_lr_logit,logit(behaviour),-0.049651799025079414
+fusion_lr_logit,logit(temporal),0.08063827992381935
+fusion_lr_logit,intercept,0.11142274381829723
+fusion_lr_interactions,graph,9.743606895435093
+fusion_lr_interactions,behaviour,2.276091441577863
+fusion_lr_interactions,temporal,2.7645814008036997
+fusion_lr_interactions,graph*behaviour,1.8986461149672236
+fusion_lr_interactions,graph*temporal,2.0378743715895116
+fusion_lr_interactions,behaviour*temporal,0.6588163012893896
+fusion_lr_interactions,intercept,-7.446626911663763

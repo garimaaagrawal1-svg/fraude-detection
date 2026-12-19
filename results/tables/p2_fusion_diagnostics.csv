@@ -1,0 +1,10 @@
+agent,calibration,distinct_test_scores,test_pr_auc
+graph,none (raw score),538261,0.9486880822958387
+graph,"isotonic, earlier half",111,0.9380347463820721
+graph,"sigmoid, earlier half",414910,0.9486880822958386
+behaviour,none (raw score),544805,0.39221919664808996
+behaviour,"isotonic, earlier half",155,0.36957166525580015
+behaviour,"sigmoid, earlier half",544731,0.39221919664808996
+temporal,none (raw score),215204,0.5728758172994689
+temporal,"isotonic, earlier half",158,0.5597008698831153
+temporal,"sigmoid, earlier half",212637,0.5728758172994688

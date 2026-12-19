@@ -1,0 +1,4 @@
+variant,transform,interactions,n_inputs,cv_pr_auc,in_sample_pr_auc,selected
+fusion_lr,prob,False,3,0.9531939231173877,0.9559961827661662,False
+fusion_lr_logit,logit,False,3,0.9605207629999546,0.9645128936378968,True
+fusion_lr_interactions,prob,True,6,0.953936121450204,0.9566344964178223,False

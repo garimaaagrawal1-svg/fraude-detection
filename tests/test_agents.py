@@ -143,7 +143,9 @@ def test_score_files(split):
     from src.run_agents import agent_scores_path
     scores = pd.read_parquet(agent_scores_path(split))
     feats = pd.read_parquet(features_path(split), columns=["trans_num", "is_fraud"])
-    assert list(scores.columns) == ["trans_num", "behaviour_risk", "temporal_risk", "is_fraud"]
+    base = ["trans_num", "behaviour_risk", "temporal_risk"]
+    # run_graph_agent inserts graph_risk before is_fraud; run_agents alone writes the layout without it
+    assert list(scores.columns) in (base + ["is_fraud"], base + ["graph_risk", "is_fraud"])
     assert scores["trans_num"].is_unique
     assert scores["trans_num"].tolist() == feats["trans_num"].tolist()
     assert scores["is_fraud"].tolist() == feats["is_fraud"].tolist()

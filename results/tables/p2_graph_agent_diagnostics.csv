@@ -1,0 +1,10 @@
+check,setting,split,n_rows,pr_auc
+gnn_by_split,GNN alone,train (in-sample),1099023,0.6842060914190023
+gnn_by_split,GNN alone,validation,197652,0.6237206155465871
+gnn_by_split,GNN alone,test,555719,0.4947728066137973
+xgboost_numeric_noise,"float32, unscaled (variant a)",validation,197652,0.9819161594429315
+xgboost_numeric_noise,"float32, unscaled (variant a)",test,555719,0.9689198228705278
+xgboost_numeric_noise,"float64, unscaled",validation,197652,0.9819161594429315
+xgboost_numeric_noise,"float64, unscaled",test,555719,0.9689198228705278
+xgboost_numeric_noise,"float64, standardised (the Phase 1 pipeline)",validation,197652,0.9817640107192163
+xgboost_numeric_noise,"float64, standardised (the Phase 1 pipeline)",test,555719,0.9654760547319141
