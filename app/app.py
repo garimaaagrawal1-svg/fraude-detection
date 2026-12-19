@@ -104,3 +104,5 @@ pages = [
     st.Page("pages/6_Model_Comparison.py", title="Model comparison", icon=":material/leaderboard:", url_path="model-comparison"),
 ]
 st.navigation(pages).run()
+
+
