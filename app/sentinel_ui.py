@@ -6,6 +6,7 @@ The app never trains and never touches datasets: it reads only ``results/`` and 
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -17,10 +18,14 @@ TABLES = RESULTS / "tables"
 FIGURES = RESULTS / "figures"
 MODELS = ROOT / "models"
 
+if str(ROOT) not in sys.path:  # the pipeline lives in src/; the app imports it the way the tests do
+    sys.path.insert(0, str(ROOT))
+
 FOOTER = "Sentinel · M.Tech AI · GHRU Amravati"
 
 # One palette for the whole app (categorical slots 1-5 of the project palette, light mode).
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA = "#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"
+RED, EDGE_GREY = "#d62b3b", "#b4b3ae"  # fraud edges and genuine edges in the network view
 TEXT, TEXT_MUTED, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 BUILT_FILL, PLANNED_FILL, PLANNED_LINE = "#cde2fb", "#f1f0ec", "#8a8985"
 
@@ -33,8 +38,10 @@ STRATEGY_LABELS = {"none": "None", "smote": "SMOTE", "undersample": "Undersampli
 STRATEGY_COLORS = {"None": BLUE, "SMOTE": ORANGE, "Undersampling": AQUA, "Class weights": YELLOW}
 FEATURE_SET_LABELS = {"basic": "Basic features", "basic+engineered": "Basic + engineered"}
 FEATURE_SET_COLORS = {"Basic features": BLUE, "Basic + engineered": ORANGE}
-AGENT_LABELS = {"behaviour": "Behaviour agent", "temporal": "Temporal agent"}
-AGENT_COLORS = {"Behaviour agent": BLUE, "Temporal agent": ORANGE}
+AGENT_LABELS = {"behaviour": "Behaviour agent", "temporal": "Temporal agent", "graph": "Graph agent"}
+AGENT_COLORS = {"Behaviour agent": BLUE, "Temporal agent": ORANGE, "Graph agent": AQUA}
+BAND_COLORS = {"Low": AQUA, "Medium": YELLOW, "High": ORANGE, "Critical": RED}
+MODEL_COLORS = {"ieee_baseline": BLUE, "xgboost_engineered": ORANGE, "graph_agent": AQUA, "sentinel_fusion": MAGENTA}
 RULE_LABELS = {"val_best_f1": "Best F1 on validation", "fixed_0.5": "Fixed 0.5"}
 ALL_TEST_ROWS = "all test rows"
 
@@ -74,6 +81,36 @@ def figure_file(relative_path: str) -> Path | None:
 def saved_files(folder: str, pattern: str = "*.joblib") -> list[tuple[str, int]]:
     """(file name, size in bytes) of saved artifacts in ``models/<folder>/``."""
     return [(p.name, p.stat().st_size) for p in sorted((MODELS / folder).glob(pattern))]
+
+
+@st.cache_resource(show_spinner="Loading the Sentinel pipeline...")
+def get_pipeline():
+    """Load the saved agents, fusion layer, bands, merchant table and embeddings once per server process."""
+    from src.inference.pipeline import SentinelPipeline
+    return SentinelPipeline.load()
+
+
+@st.cache_data(show_spinner=False)
+def load_demo_sample() -> pd.DataFrame | None:
+    """The demo sample (200 test transactions with their card history); None if it has not been built."""
+    from src.inference.demo import DEMO_PATH, load_demo
+    return load_demo() if DEMO_PATH.exists() else None
+
+
+def require_demo_sample() -> pd.DataFrame:
+    """Demo sample, or stop the page with a hint."""
+    demo = load_demo_sample()
+    if demo is None:
+        st.error("`data/samples/demo_transactions.parquet` is missing. Build it with `python -m src.run_inference`.")
+        st.stop()
+    return demo
+
+
+def fusion_headline(comparison: pd.DataFrame) -> list[dict]:
+    """Headline rows from ``p2_comparison`` (all test rows): PR-AUC with the by-card interval, in the table's order."""
+    rows = comparison[comparison["eval_rows"] == ALL_TEST_ROWS]
+    return [{"model": r["model"], "label": r["label"], "pr_auc": float(r["pr_auc"]),
+             "low": float(r["pr_auc_ci_low"]), "high": float(r["pr_auc_ci_high"])} for _, r in rows.iterrows()]
 
 
 # ---------------------------------------------------------------------------- headline numbers

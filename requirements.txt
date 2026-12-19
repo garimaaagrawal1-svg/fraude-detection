@@ -1,5 +1,5 @@
 # Sentinel full dev/training environment (Python 3.11).
-# Later phases add: torch, torch-geometric, river, flwr, gymnasium, shap.
+# Later phases add: river, flwr, gymnasium, shap.
 pandas==3.1.1
 numpy==2.4.6
 pyarrow==26.0.1
@@ -17,3 +17,10 @@ pytest==9.2.0
 ipykernel==7.4.0
 nbformat==5.11.1
 nbclient==0.11.0
+
+# Graph (Phase 2). The extra index serves the CPU build of torch (small, no CUDA). torch-geometric 2.8.1
+# imports on torch 2.12.1 (tested) but not on torch 2.16 (torch.jit.script was removed); see README for Colab.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.12.1
+torch-geometric==2.8.1
+pyvis==0.3.2

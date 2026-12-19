@@ -13,14 +13,18 @@ from streamlit.testing.v1 import AppTest
 from src import config
 
 APP_DIR = config.ROOT_DIR / "app"
-PAGES = ["pages/1_Data.py", "pages/2_Baselines.py", "pages/3_Agents.py"]
+PAGES = ["pages/1_Data.py", "pages/2_Baselines.py", "pages/3_Agents.py", "pages/4_Live_Scoring.py",
+         "pages/5_Fraud_Network.py", "pages/6_Model_Comparison.py"]
 sys.path.insert(0, str(APP_DIR))  # pages import sentinel_ui the way `streamlit run app/app.py` does
 
 import sentinel_ui as ui  # noqa: E402
 
 _RESULTS_READY = all((config.TABLES_DIR / f"{n}.csv").exists() for n in (
     "data_summary", "p1_baselines", "p1_features", "p1_agents", "eda_figure_notes"))
-needs_results = pytest.mark.skipif(not _RESULTS_READY, reason="run the pipeline scripts first")
+_PHASE2_READY = _RESULTS_READY and all((config.TABLES_DIR / f"{n}.csv").exists() for n in ("p2_comparison", "p2_ablation")) \
+    and (config.ROOT_DIR / "data" / "samples" / "demo_transactions.parquet").exists() \
+    and (config.ROOT_DIR / "models" / "fusion" / "fusion_lr.joblib").exists()
+needs_results = pytest.mark.skipif(not _PHASE2_READY, reason="run the pipeline scripts first (through python -m src.run_inference)")
 
 
 def run(script: str) -> AppTest:
@@ -118,8 +122,10 @@ def test_page_renders_without_errors_and_has_footer(script):
 @needs_results
 def test_overview_shows_headline_and_dataset_tables():
     at = run("app.py")
-    assert [m.label for m in at.metric] == ["Best baseline", "Current best model"]
-    assert float(at.metric[1].value) > float(at.metric[0].value)
+    comp = pd.read_csv(config.TABLES_DIR / "p2_comparison.csv")
+    comp = comp[comp["eval_rows"] == ui.ALL_TEST_ROWS].set_index("model")["pr_auc"]
+    assert [m.label for m in at.metric] == ["IEEE-style baseline", "XGBoost + engineered features", "Sentinel fusion"]
+    assert [m.value for m in at.metric] == [f"{comp[k]:.4f}" for k in ("ieee_baseline", "xgboost_engineered", "sentinel_fusion")]
     assert len(at.dataframe) == 2
     summary = pd.read_csv(config.TABLES_DIR / "data_summary.csv")
     assert len(at.dataframe[0].value) == (summary["dataset"] == "sparkov").sum()
@@ -189,6 +195,78 @@ def test_agents_page_lists_both_agents_and_filters():
 @needs_results
 def test_navigation_switches_pages():
     at = run("app.py")
-    for page, title in zip(PAGES, ["Data", "Baselines", "Agents"]):
+    for page, title in zip(PAGES, ["Data", "Baselines", "Agents", "Live scoring", "Fraud network", "Model comparison"]):
         at.switch_page(page).run()
         assert not at.exception and [t.value for t in at.title] == [title]
+
+
+# ---------------------------------------------------------------------------- Phase 2 pages
+
+def test_app_has_no_training_and_pages_use_the_pipeline():
+    live = (APP_DIR / "pages" / "4_Live_Scoring.py").read_text(encoding="utf-8")
+    assert "get_pipeline" in live and ".fit(" not in live
+    for path in APP_DIR.rglob("*.py"):
+        assert ".fit(" not in path.read_text(encoding="utf-8"), path.name
+
+
+@needs_results
+def test_live_scoring_matches_the_offline_fused_score():
+    at = run("pages/4_Live_Scoring.py")
+    assert not at.exception, [e.value for e in at.exception]
+    assert [r.value for r in at.radio][0] == "Random"
+    from src.run_inference import offline_reference
+    offline = offline_reference(pd.Series([at.selectbox[0].value]))["fused"]["final_risk"].iloc[0]
+    big = [m.value for m in at.markdown if "font-size:3.6rem" in m.value][0]
+    assert f"{offline:.2%}" in big  # the page shows the offline fused probability of the unedited transaction
+    assert any("risk</span>" in m.value for m in at.markdown)
+    assert len(at.dataframe[0].value) == 15 and set(at.dataframe[0].value["Fraud"]) <= {"", "fraud"}
+
+
+@needs_results
+def test_live_scoring_filter_and_edit_change_the_result():
+    at = run("pages/4_Live_Scoring.py")
+    at.radio[0].set_value("Fraud").run()
+    assert not at.exception
+    demo = ui.load_demo_sample()
+    chosen = demo[demo["trans_num"] == at.selectbox[0].value].iloc[0]
+    assert chosen["is_fraud"] == 1 and bool(chosen["is_demo"])
+    before = [m.value for m in at.markdown if "font-size:3.6rem" in m.value][0]
+    at.number_input[0].set_value(0.5).run()  # a 50 cent amount should not look like the recorded fraud
+    after = [m.value for m in at.markdown if "font-size:3.6rem" in m.value][0]
+    assert not at.exception and before != after
+    assert any("may no longer apply" in c.value for c in at.caption)
+
+
+def test_network_two_hop_counts_by_hand():
+    import network_view as nv
+    rows = [("A", "m1", 0, 10), ("A", "m1", 1, 20), ("A", "m2", 0, 5), ("B", "m1", 1, 7), ("B", "m3", 1, 9), ("C", "m2", 0, 4), ("C", "m9", 1, 1)]
+    sample = pd.DataFrame(rows, columns=["cc_num", "merchant", "is_fraud", "amt"])
+    sub, counts = nv.two_hop(nv.edge_table(sample), "A")
+    assert counts == {"merchants": 2, "other_cards": 2, "card_fraud_tx": 1, "card_fraud_merchants": 1,
+                      "linked_fraud_cards": 1, "linked_fraud_tx": 1}  # only B shares fraud merchant m1; C's fraud is elsewhere
+    assert set(sub["merchant"]) == {"m1", "m2"}  # 2 hops: m3 and m9 are 3 hops away
+    assert nv.two_hop(nv.edge_table(sample), "A", max_merchants=1)[1]["merchants"] == 1
+    assert nv.two_hop(nv.edge_table(sample), "A", max_merchants=1)[0].query("cc_num == 'A'")["merchant"].tolist() == ["m1"]  # fraud merchant first
+
+
+def test_network_html_colours_fraud_edges_red():
+    import network_view as nv
+    sample = pd.DataFrame({"cc_num": ["A", "A", "B"], "merchant": ["m1", "m2", "m1"], "is_fraud": [1, 0, 0], "amt": [1.0, 2.0, 3.0]})
+    sub, _ = nv.two_hop(nv.edge_table(sample), "A")
+    html = nv.draw(sub, "A")
+    assert ui.RED in html and ui.EDGE_GREY in html and ui.BLUE in html
+
+
+@needs_results
+def test_network_and_comparison_pages_show_the_tables():
+    at = run("pages/5_Fraud_Network.py")
+    demo = ui.load_demo_sample()
+    card = at.selectbox[0].value
+    assert len(at.metric) == 4 and int(at.metric[0].value) == int(demo[demo["cc_num"] == card]["is_fraud"].sum())
+    at = run("pages/6_Model_Comparison.py")
+    comp = pd.read_csv(config.TABLES_DIR / "p2_comparison.csv")
+    comp = comp[comp["eval_rows"] == ui.ALL_TEST_ROWS]
+    assert list(at.dataframe[0].value["PR-AUC"]) == pytest.approx(list(comp["pr_auc"]))
+    assert list(at.dataframe[0].value["Low"]) == pytest.approx(list(comp["pr_auc_ci_low"]))
+    at.radio[0].set_value("By transaction").run()
+    assert not at.exception and list(at.dataframe[0].value["Low"]) == pytest.approx(list(comp["pr_auc_ci_low_rows"]))

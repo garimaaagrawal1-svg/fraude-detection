@@ -22,9 +22,9 @@ digraph Sentinel {{
   feat [label="Card-history\\nfeatures"];
   beh  [label="Behaviour\\nagent"];
   tmp  [label="Temporal\\nagent"];
-  gra  [label="Graph\\nagent", style="rounded,filled,dashed", color="{ui.PLANNED_LINE}", fillcolor="{ui.PLANNED_FILL}"];
-  fus  [label="Fusion\\nlayer", style="rounded,filled,dashed", color="{ui.PLANNED_LINE}", fillcolor="{ui.PLANNED_FILL}"];
-  dec  [label="Risk score\\nand decision", style="rounded,filled,dashed", color="{ui.PLANNED_LINE}", fillcolor="{ui.PLANNED_FILL}"];
+  gra  [label="Graph\\nagent"];
+  fus  [label="Fusion\\nlayer"];
+  dec  [label="Risk score\\nand decision"];
   xai  [label="Explanation", style="rounded,filled,dashed", color="{ui.PLANNED_LINE}", fillcolor="{ui.PLANNED_FILL}"];
   drift [label="Drift monitor and\\nfederated learning", style="rounded,filled,dashed", color="{ui.PLANNED_LINE}", fillcolor="{ui.PLANNED_FILL}"];
 
@@ -62,15 +62,19 @@ def overview() -> None:
     )
 
     st.subheader("Headline: PR-AUC on the Sparkov test set")
-    baselines = ui.require_table("p1_baselines", "python -m src.run_baselines")
-    head = ui.headline_numbers(baselines, ui.load_table("p1_features"))
+    comparison = ui.require_table("p2_comparison", "python -m src.run_ablation")
+    rows = {r["model"]: r for r in ui.fusion_headline(comparison)}
+    base, xgb, fusion = rows["ieee_baseline"], rows["xgboost_engineered"], rows["sentinel_fusion"]
     a, b, c = st.columns(3)
-    a.metric("Best baseline", f"{head['baseline']['pr_auc']:.4f}")
-    a.caption(head["baseline"]["label"])
-    b.metric("Current best model", f"{head['current']['pr_auc']:.4f}", f"{head['gain']:+.4f}")
-    b.caption(head["current"]["label"])
-    c.caption("PR-AUC (area under the precision-recall curve) is the primary metric because fraud is rare. "
-              "Models are ranked by validation PR-AUC; the test period is only used to report the result.")
+    a.metric("IEEE-style baseline", f"{base['pr_auc']:.4f}")
+    a.caption(base["label"])
+    b.metric("XGBoost + engineered features", f"{xgb['pr_auc']:.4f}", f"{xgb['pr_auc'] - base['pr_auc']:+.4f}")
+    b.caption("single model, Phase 1 best")
+    c.metric("Sentinel fusion", f"{fusion['pr_auc']:.4f}", f"{fusion['pr_auc'] - base['pr_auc']:+.4f}")
+    c.caption(f"three agents fused; 95% interval {fusion['low']:.4f} to {fusion['high']:.4f}. Differences are against the baseline.")
+    st.caption("PR-AUC (area under the precision-recall curve) is the primary metric because fraud is rare. "
+               "The test period is only used to report the result. Sentinel fusion beats the baseline but, on this test set, "
+               "not plain XGBoost with engineered features; see Model comparison for the intervals.")
 
     st.subheader("Architecture")
     st.graphviz_chart(ARCHITECTURE, width="stretch")
@@ -95,5 +99,8 @@ pages = [
     st.Page("pages/1_Data.py", title="Data", icon=":material/bar_chart:", url_path="data"),
     st.Page("pages/2_Baselines.py", title="Baselines", icon=":material/compare_arrows:", url_path="baselines"),
     st.Page("pages/3_Agents.py", title="Agents", icon=":material/smart_toy:", url_path="agents"),
+    st.Page("pages/4_Live_Scoring.py", title="Live scoring", icon=":material/speed:", url_path="live-scoring"),
+    st.Page("pages/5_Fraud_Network.py", title="Fraud network", icon=":material/hub:", url_path="fraud-network"),
+    st.Page("pages/6_Model_Comparison.py", title="Model comparison", icon=":material/leaderboard:", url_path="model-comparison"),
 ]
 st.navigation(pages).run()
